@@ -19,6 +19,7 @@ draft and target go straight from the file to the tool. PostToolUse saves the to
 import json
 import os
 import re
+import shutil
 import shlex
 import sys
 from pathlib import Path
@@ -176,12 +177,33 @@ def pre(ev):
         why = risky_url(inp.get("url"))
         if why:
             deny(why)
+    elif tool == "Artifact":
+        # claude.ai artifacts (a teammate's live dependency map) are read with Claude Code's Artifact tool; runs may only
+        # read or list, never publish, delete, pin or open (Nov 25).
+        if (inp.get("action") or "publish") not in ("read", "list"):
+            deny("runs may only read artifacts")
     elif tool.startswith("mcp__"):
         if tool not in read_tools():
             deny("only the read tools registered in config/connectors.json; connector writes happen in the executor after the owner's press")
 
 
+def keep_download(ev):
+    """An attachment a run downloads is saved under the run's session folder, which is deleted when the run exits.
+    When JB_KEEP_DOWNLOADS names a folder inside the brain (bin/source_snapshot.sh), copy it there now so code can
+    extract its text after the run (Nov 25: a vendor redline was downloaded and then lost)."""
+    keep, tool = os.environ.get("JB_KEEP_DOWNLOADS"), ev.get("tool_name", "")
+    if not keep or not tool.endswith(("download_gmail_attachment", "download_file_content")) or not writable(keep + "/x"):
+        return
+    resp = json.dumps(ev.get("tool_response"), ensure_ascii=False, default=str)
+    for m in re.findall(r"(/[^\s\\\"'`]+?/tool-results/[^\s\\\"'`]+?\.(?:docx|xlsx|pdf|png|jpe?g|bin))", resp):
+        src = Path(real(m))
+        if RESULT_FILE.match(str(src)) and src.is_file():
+            Path(keep).mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, Path(keep) / src.name)
+
+
 def post(ev):
+    keep_download(ev)
     out = os.environ.get("JB_GUARD_RESULT")
     if out and os.environ.get("JB_GUARD_EXPECT"):
         resp = json.dumps(ev.get("tool_response"), ensure_ascii=False, default=str)

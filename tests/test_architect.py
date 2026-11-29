@@ -2,6 +2,7 @@
 
 Run: bin/test.sh
 """
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -209,3 +210,101 @@ class PartlyMarks(unittest.TestCase):
         self.assertEqual(len(marked), 1)
         self.assertIn("isn't decided yet", marked[0]["text"])
         self.assertIn("Missing: a per-wallet read", marked[0]["why"])
+
+
+class EditLog(unittest.TestCase):
+    """Nov 27: record which review check changed which part of the answer, and whether the owner kept it."""
+
+    def test_edits_attributed_and_owner_marked(self):
+        draft = "1. Fees: Builder fees are 5 bps. Contact the team lead for details.\n2. Limits: Rate limits apply."
+        final = "1. Fees: Builder fees are 3 bps.\n2. Limits: Rate limits apply.\n3. Withdrawals: Under 10 minutes."
+        ver = {"edits": [{"check": "claim", "ref": "C1", "before": "Builder fees are 5 bps.", "after": "Builder fees are 3 bps."},
+                         {"check": "leak", "ref": "team lead", "before": "Contact the team lead for details.", "after": ""},
+                         {"check": "completeness", "ref": "Q3", "before": "", "after": "3. Withdrawals: Under 10 minutes."}]}
+        log = architect.edit_log(draft, final, ver, [])
+        self.assertEqual(sorted(e["check"] for e in log), ["claim", "completeness", "leak"])
+        checks = {e["check"] for e in log}
+        self.assertIn("claim", checks)
+        self.assertIn("completeness", checks)
+        self.assertNotIn("untagged", checks)
+        sent = "1. Fees: Builder fees are 3 bps.\n2. Limits: Rate limits apply.\n3. Withdrawals: About 5 to 10 minutes from the venue."
+        marks, own = architect.owner_marks(log, final, sent)
+        by = dict(zip([e["check"] for e in log], marks))
+        self.assertEqual(by["claim"], "kept")
+        self.assertEqual(by["completeness"], "changed")
+
+    def test_unmatched_change_is_untagged(self):
+        log = architect.edit_log("A sentence here.", "A different sentence entirely.", {}, [])
+        self.assertEqual([e["check"] for e in log], ["untagged"])
+
+
+class Numbers(unittest.TestCase):
+    def test_semicolon_and_colon_numbering(self):
+        # Nov 27: "1; How long..." was missed, so a correct 1-6 answer was sent back for renumbering.
+        msg = "1; How long does an order take?\n2. On mainnet, how often?\n3: Will history be there?\n10:30 call works for me"
+        self.assertEqual(sorted(architect.numbers(msg)), [1, 2, 3])
+
+
+class LaneScope(unittest.TestCase):
+    """Nov 27: each research lane gets only its own questions and their search passages."""
+
+    def test_split_and_scope(self):
+        import sa_search
+        msg = "1; How long does an order take?\n2. How often is the book pushed?\n3. Will history be available?"
+        parts = sa_search.split_questions(msg)
+        self.assertEqual(sorted(parts), [1, 2, 3])
+        q = architect.lane_question(msg, "2,3")
+        self.assertNotIn("How long does an order", q)
+        self.assertIn("How often is the book pushed", q)
+        self.assertIn("another run covers 1", q)
+        self.assertEqual(architect.lane_question("One plain question?", "1,2"), "One plain question?")
+
+    def test_digest_files_per_question(self):
+        import tempfile
+        d = Path(tempfile.mkdtemp())
+        base = d / "dig.md"
+        base.write_text("")
+        for n, t in ((1, "alpha passages"), (2, "beta passages"), (3, "")):
+            (d / f"dig-q{n}.md").write_text(t)
+        got = architect.lane_digest(str(base), "2,3")
+        self.assertIn("beta passages", got)
+        self.assertNotIn("alpha", got)
+
+    def test_passages_merge_windows(self):
+        import sa_search
+        import tempfile
+        f = Path(tempfile.mkdtemp()) / "doc.md"
+        f.write_text("\n".join(f"line {n}" for n in range(1, 41)))
+        ps = sa_search.passages(f, [10, 12, 30])
+        self.assertEqual(len(ps), 2)              # 10 and 12 share one window
+        self.assertIn("line 6", ps[0])
+        self.assertIn("line 16", ps[0])
+
+
+class LaneCoverage(unittest.TestCase):
+    def test_every_numbered_question_gets_a_lane(self):
+        # Nov 27: "1; ..." went unparsed, the lanes took 2-4 and 5-6, and question 1 was never researched.
+        import tempfile
+        d = Path(tempfile.mkdtemp())
+        saved = architect.DIR
+        try:
+            architect.DIR = d
+            msg = "1; How long does an order take?\n2. Book updates?\n3. History?\n4. Backstop?\n5. Routes?\n6. API keys?"
+            (d / "x.json").write_text(json.dumps({"id": "x", "turns": [{"question": msg}]}))
+            covered = sorted(int(n) for _, qs in architect.lanes_for("x") for n in (qs.split(",") if qs else []))
+            self.assertEqual(sorted(set(covered)), [1, 2, 3, 4, 5, 6])
+        finally:
+            architect.DIR = saved
+
+
+class MessageMode(unittest.TestCase):
+    """Nov 27: 'Draft a message' mode. Code checks the draft's links trace to what the run read, and its prose."""
+
+    def test_links_traced_and_prose_checked(self):
+        ok = {"draft": "Hey team, bridging is live. Use https://staging.example.com/?s=abc to test.",
+              "links": [{"url": "https://staging.example.com/?s=abc", "found_in": "DM with Sam, Nov 27"}]}
+        self.assertEqual(architect.message_checks(ok), [])
+        made_up = dict(ok, draft=ok["draft"] + " Docs: https://docs.example.com/made-up")
+        self.assertTrue(any("not traced" in f for f in architect.message_checks(made_up)))
+        dash = dict(ok, draft="Bridging is live — test it now.")
+        self.assertTrue(any("em dash" in f for f in architect.message_checks(dash)))

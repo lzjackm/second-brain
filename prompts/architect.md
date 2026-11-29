@@ -14,7 +14,7 @@ Read `state/snapshots/sa/MANIFEST.md` first: it lists each snapshot's folder, co
 {{SA_NOTES}}
 
 ## How hard to search
-Search the primary sources first: code, ADRs, specs and published docs are the source of truth. Slack and the planning ledgers come second.
+Search the primary sources first: code, ADRs, specs and published docs are the source of truth. Slack and the planning ledgers come second. A doc describing testnet or private mainnet doesn't overrule a newer team statement about public launch: give that statement as a plan.
 - **quick**: the snapshot sources and the Codex with Grep on the key terms and their synonyms, then the pages they lead to, plus Slack: at least one search per client question on its key terms, last 30 days. Dates, plans and what ships in the next upgrade usually live only in Slack. Go further into Drive only if the answer is missing or looks contested.
 - **exhaustive**: every source class above, each searched on purpose, including Slack (several phrasings, the relevant channels, threads read in full), Drive, Linear and GitHub PRs and issues from the last 60 days. Look for anything that changed the answer recently. Stop only when every class is covered.
 

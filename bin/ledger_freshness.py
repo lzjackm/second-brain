@@ -109,8 +109,18 @@ def source_alert(now=None, items_dir=None, late=None):
     oldest = max(s["days"] for s in late)
     names = ", ".join(s["source"].removesuffix(".md") for s in sorted(late, key=lambda s: -s["days"]))
     kinds = sorted({s["kind"] for s in late if s["kind"]})
-    fix = (f"Reconnect Claude Docs for the {identity.LEDGER_NAME} daily ingest routine, then run it once by hand"
-           if kinds == ["claude-doc"] else "Restore the pull's access to these sources, then run it once by hand")
+    # Nov 29: the alert told the owner to "reconnect Claude Docs for the routine", which can't be done (the routine's
+    # connector list has no Claude Docs), when the known remedy is the local docs-sync job. Code starts that job itself,
+    # once a day; the owner sees an item only if sources stay unread, and its step is Approve fix, not a chore.
+    if "claude-doc" in kinds and remedy(now):
+        return
+    fix = "Approve: a Claude Code session finds why these sources stay unread and fixes it"
+    spec = (f"The {identity.LEDGER_NAME} daily pull has not read {names} for up to {oldest} days "
+            f"(state.json on {ref or 'the digest branch'}). "
+            + ("The cloud routine's Claude Docs connector doesn't load, and the local docs-sync job "
+               f"({identity.LEDGER.get('docs_sync_job') or 'not configured'}) didn't catch up: check its logs and last exit, "
+               "run it, and fix what stops it. " if "claude-doc" in kinds else "Find why the pull can't read them and restore access. ")
+            + "Done when every listed source shows a read today. Ask the owner only for something only they can do (a sign-in).")
     body = {
         "key": ALERT_KEY, "area": AREA, "type": "action",
         "title": f"Daily pull can't read {len(late)} source{'s' if len(late) > 1 else ''} ({oldest} days)",
@@ -127,14 +137,37 @@ def source_alert(now=None, items_dir=None, late=None):
     if current:
         f, it = current
         it.update(body)
+        for st in it.get("steps") or []:   # older alerts carried a chore step; make it the fix step
+            if st.get("status", "todo") == "todo" and (st.get("execute") or {}).get("kind") == "none":
+                st.update(text=fix, draft=spec, spec=spec, execute={"kind": "approve_fix"})
         it.setdefault("history", []).append({"ts": ts, "by": "ledger-freshness", "event": f"refreshed: {len(late)} unread, oldest {oldest} days"})
     else:
         iid = f"{AREA}-{now:%Y%m%d-%H%M}-source-alert"
         f = items_dir / f"{iid}.json"
         it = {"id": iid, **body, "status": "open", "created": ts,
-              "steps": [{"id": "s1", "text": fix, "owner": identity.OWNER, "status": "todo", "execute": {"kind": "none"}}],
+              "steps": [{"id": "s1", "text": fix, "owner": identity.OWNER, "status": "todo", "draft": spec, "spec": spec,
+                         "execute": {"kind": "approve_fix"}}],
               "history": [{"ts": ts, "by": "ledger-freshness", "event": "created"}]}
     f.write_text(json.dumps(it, indent=2, ensure_ascii=False))
+
+
+REMEDY_STATE = Path(__file__).resolve().parent.parent / "state" / "docs-sync-remedy.json"
+
+
+def remedy(now):
+    """Start the local docs-sync job (launchd) once a day. True when it was started now, so the alert waits for it."""
+    job = identity.LEDGER.get("docs_sync_job")
+    if not job:
+        return False
+    try:
+        last = json.loads(REMEDY_STATE.read_text()).get("date")
+    except (OSError, ValueError):
+        last = None
+    if last == now.date().isoformat():
+        return False   # already tried today: the alert stands
+    r = subprocess.run(["launchctl", "kickstart", f"gui/{os.getuid()}/{job}"], capture_output=True, text=True, timeout=20)
+    REMEDY_STATE.write_text(json.dumps({"date": now.date().isoformat(), "job": job, "rc": r.returncode, "err": r.stderr[-300:]}))
+    return r.returncode == 0
 
 
 def stale_rows():

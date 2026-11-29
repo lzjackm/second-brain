@@ -32,3 +32,12 @@ class UiText(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UndoWindow(unittest.TestCase):
+    def test_second_action_sends_the_first(self):
+        # Nov 26: a skip with the owner's reason was dropped when he closed the next step inside the 5-second undo window.
+        html = (Path(__file__).resolve().parent.parent / "app" / "index.html").read_text()
+        body = html[html.index("async function commit("):html.index("const shown = predict(", html.index("async function commit("))]
+        self.assertIn("state.pending[i.id]", body)
+        self.assertIn("await before.send()", body)

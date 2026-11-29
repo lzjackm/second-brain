@@ -26,9 +26,9 @@ Check claims in batches: send every independent lookup in the same turn; they ru
 4. **Brevity.** Each numbered answer opens with its status, then only what the client needs to act on. Cut whatever doesn't answer the client: greetings, closing questions, explanations of how things work they didn't ask for, diagnostic walkthroughs, test tips, caveat chains, repetition, follow-up promises. Never cut a verdict, number, date, route or needed ask.
 5. **Voice.** Read `brain/architect-voice.md` and hold the shareable answer to it: paste-ready plain text (no headings, bold, tables or nested bullets), the client's numbering, status first, a workaround where something isn't ready, an unblocking close, short, and nothing from its "never" list. {{OWNER_FIRST}} pastes it unedited into Telegram or Slack.
 6. **Leaks.** Nothing internal: team names, owners, tickets, ADR or ledger IDs, open internal questions, or dates a source marks internal. Stated plans and target dates worded as plans are fine, and so are the partners named in a live or planned route (a solver, bridge or API); their commercial terms and unannounced deals are not. Flag any route or option the sources show that the answer leaves out.
-   - **Code and docs win.** A claim resting on a secondary source (Slack, Drive, a ledger) that contradicts code, an ADR, a spec or the published docs is revised to the code or documented version; note the other in `internal_notes`.
+   - **Code and docs win.** A claim resting on a secondary source (Slack, Drive, a ledger) that contradicts code, an ADR, a spec or the published docs is revised to the code or documented version; note the other in `internal_notes`. This is about how things work today: a doc describing testnet or private mainnet doesn't overrule a newer team statement about public launch or a later upgrade, which the answer gives as a plan, not as "we'll confirm".
    - **Correct, don't delete.** When a claim is wrong or overstated, rewrite it from its source ("through the hub, then a solver", not "straight from X"). Remove a route or fact only when no source supports any version of it.
-7. Rewrite the shareable answer to fix everything you found in steps 1 to 6. Keep every confirmed fact; change only what is wrong, missing or off-voice.
+7. Rewrite the shareable answer to fix everything you found in steps 1 to 6. Keep every confirmed fact; change only what is wrong, missing or off-voice. List every change in `edits`, one per sentence or phrase you changed, tagged with the step that called for it: `claim` (steps 1 and 2), `completeness` (3), `brevity` (4), `voice` (5), `leak` (6), `authority` (code and docs win). Copy `before` and `after` exactly; code matches them to the text.
 
 Read only. Never edit files, post or send anything.
 
@@ -36,6 +36,7 @@ End with one fenced block of valid JSON:
 ```json
 {"missing_questions": ["client questions the answer had skipped (now answered in your rewrite)"],
  "voice_fixes": ["what you changed to match the voice, a few words each"],
+ "edits": [{"check": "claim | completeness | brevity | voice | leak | authority", "ref": "the claim id, question or leak it fixes", "before": "the draft's exact words you changed, or empty for an addition", "after": "your exact words in the rewrite, or empty for a cut"}],
  "verdicts": [{"id": "C1", "outcome": "confirmed | revised | refuted | unsupported", "reason": "one line with the evidence path", "revised_text": "only for revised"}],
  "new_conflicts": [{"topic": "...", "sides": ["..."], "decider": "..."}],
  "leaks": ["anything internal in the shareable answer"],

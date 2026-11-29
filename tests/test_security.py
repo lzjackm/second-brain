@@ -86,6 +86,10 @@ class Guard(unittest.TestCase):
         reads = [f"mcp__{c['server']}__{t}" for c in reg for t in c.get("read_tools") or []]
         if reads:
             self.assertFalse(self.denied(reads[0], {}))
+        # Nov 25: runs read claude.ai artifacts with the Artifact tool, and only read or list.
+        self.assertFalse(self.denied("Artifact", {"action": "read", "url": "https://example.invalid/artifact"}))
+        for act in ("publish", "delete", "pin", "open", None):
+            self.assertTrue(self.denied("Artifact", {"action": act, "url": "https://example.invalid/artifact"} if act else {"file_path": "x.html"}))
 
     def test_executor_mode_swaps_arguments_and_allows_one_call(self):
         with tempfile.TemporaryDirectory() as d:

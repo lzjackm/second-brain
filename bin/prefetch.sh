@@ -14,3 +14,4 @@ $PY -I "$ROOT/bin/dedupe.py" "$AREA" || true
 $PY -I "$ROOT/bin/reply_gate.py" "$AREA" || true
 $PY -I "$ROOT/bin/pr_gate.py" "$AREA" || true   # no approve or merge steps on PRs the owner opened
 $PY -I "$ROOT/bin/self_task_gate.py" "$AREA" || true   # Claude's own checks go to the fix queue, not the owner
+$PY -I "$ROOT/bin/step_order.py" "$AREA" || true   # waiting steps never come before what they wait on

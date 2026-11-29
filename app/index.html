@@ -1404,6 +1404,10 @@ function predict(i, action, stepId) {
   return n;
 }
 async function commit(i, body, msg) {
+  // A second action on the same item inside the undo window used to replace the first, which was never sent (Nov 26:
+  // a skip with the owner's reason was dropped when he then closed the next step). Send the earlier one now, first.
+  const before = state.pending[i.id];
+  if (before) { await before.send(); i = state.items.find(x => x.id === i.id) || i; }
   const shown = predict(i, body.action, body.step_id);
   if ((VIEW_OF[shown.status] || "queue") !== (VIEW_OF[i.status] || "queue")) {
     const el = document.querySelector(`.row[data-id="${CSS.escape(i.id)}"]`);
@@ -1478,8 +1482,11 @@ async function stepAct(action) {
   const draft = $("draft")?.dataset.step === s.id ? $("draft").value : undefined;
   const body = { action, step_id: s.id, note: note || "", ...(override ? { override } : {}), ...(draft !== undefined ? { draft } : {}), ...(learned ? { learned } : {}) };
   const kind = s.execute?.kind || "none";
+  // The item stays open while another of the owner's steps is pending: say so (Nov 26: it looked like it came back).
+  const next = steps(i).find(x => x !== s && PENDING.includes(x.status || "todo") && isOwner(x.owner));
+  const then = next ? ` · Next: ${esc(next.text || "")}` : "";
   if (["do_step", "step_done_elsewhere", "skip_step"].includes(action))
-    return commit(i, body, { do_step: kind === "none" ? icon("check") + "Done" : icon("send") + (VERB[kind] || "Done"), step_done_elsewhere: icon("check") + "Marked done elsewhere", skip_step: icon("skip") + "Skipped" }[action]);
+    return commit(i, body, { do_step: kind === "none" ? icon("check") + "Done" : icon("send") + (VERB[kind] || "Done"), step_done_elsewhere: icon("check") + "Marked done elsewhere", skip_step: icon("skip") + "Skipped" }[action] + then);
   if (!(await post(i, body))) return;
   afterAct(i, { do_step: kind === "none" ? icon("check") + "Done" : icon("send") + VERB[kind] + "…", step_done_elsewhere: icon("check") + "Marked done elsewhere", skip_step: icon("skip") + "Skipped", revise_step: icon("pen") + "Revising", agent_step: icon("bot") + "Agent started", take_back: icon("user") + "It's yours", nudge: icon("pen") + "Drafting a nudge" }[action]);
 }
@@ -1580,7 +1587,15 @@ async function renderStats() {
       <div class="h" style="font-size:16px; margin-top:12px">Jobs, last 7 days</div>
       
       <div class="md" id="jobs">${skelLines(5)}</div>
+      <div class="h" style="font-size:16px; margin-top:12px">Solution Architect review checks</div>
+      <div class="md" id="archchecks">${skelLines(3)}</div>
     </details></div>`;
+  fetch("/api/architect-checks").then(r => r.json()).then(c => {
+    const el = $("archchecks"); if (!el || !c.checks?.length) return;
+    const kept = x => x.kept + x.changed ? Math.round(100 * x.kept / (x.kept + x.changed)) + "%" : "–";
+    el.innerHTML = `<table><tr><th>Check</th><th>Answers changed</th><th>Edits</th><th>You kept</th></tr>${c.checks.map(x => `<tr><td>${esc(x.check)}</td><td>${x.answers} of ${c.total.answers}</td><td>${x.edits}</td><td>${kept(x)}</td></tr>`).join("")}</table>
+      <div class="soft">${c.total.with_sent} with what you sent</div>`;
+  });
   const j = await (await fetch("/api/jobs")).json();
   $("jobs").innerHTML = j.jobs.length ? `<table><tr><th>Job</th><th>Model</th><th>Runs</th><th>Cost</th><th>Per day</th><th>Per unit</th><th>Turns</th><th>Avg tokens</th><th>Quality</th><th>Judged</th></tr>${j.jobs.map(x => `<tr><td>${esc(x.job)}</td><td>${esc(String(x.model).replace("claude-", ""))}</td><td>${x.runs}</td><td>$${x.cost.toFixed(2)}</td><td>$${x.cost_per_day.toFixed(2)}</td><td>${x.cost_per_unit == null ? "–" : "$" + x.cost_per_unit.toFixed(2)}</td><td>${x.avg_turns ?? "–"}</td><td>${x.avg_tokens ? (x.avg_tokens / 1000).toFixed(0) + "k" : "–"}</td><td>${x.quality == null ? "–" : Math.round(x.quality * 100) + "%"}</td><td>${x.judged}</td></tr>`).join("")}</table><p class="soft">Total: $${j.total_cost.toFixed(2)} over 7 days.</p>` : "<p>No runs logged yet.</p>";
 }
@@ -1772,7 +1787,7 @@ async function renderArchHome() {
     <div class="askbox">
       <textarea id="arch-q" rows="4" placeholder="${esc(CFG.modules?.architect?.placeholder || "Client's question")}"></textarea>
       <div class="bar"><input class="text" id="arch-ctx" placeholder="Client (optional)" style="flex:1; min-width:180px">
-        <div class="seg"><button class="${A.depth === "quick" ? "on" : ""}" data-arch-depth="quick">Quick</button><button class="${A.depth === "exhaustive" ? "on" : ""}" data-arch-depth="exhaustive">Exhaustive</button></div>
+        <div class="seg"><button class="${A.depth === "quick" ? "on" : ""}" data-arch-depth="quick">Quick</button><button class="${A.depth === "exhaustive" ? "on" : ""}" data-arch-depth="exhaustive">Exhaustive</button><button class="${A.depth === "message" ? "on" : ""}" data-arch-depth="message" title="Draft a message">Message</button></div>
         <button class="btn primary sm" data-arch-ask>${icon("search")}Find the answer</button></div>
     </div>
     ${questions.length ? `<div class="h" style="font-size:16px; margin-top:8px">Asked</div><div class="alist">${questions.map(x => `<button class="arow" data-arch="${esc(x.id)}">
@@ -1814,7 +1829,13 @@ function archTurn(t, n) {
         <button class="btn ghost sm" data-arch-modify="${n}">${icon("pen")}Modify</button></div>
       <div class="cbody"><div class="ans plain">${segHtml(f)}</div>
         ${t.sent ? `<details class="sent"><summary class="soft">What you sent</summary><div class="ans plain">${esc(t.sent.text)}</div></details>` : ""}
-        ${(() => {  // closed by default; the summary says when something needs a look before sending
+        ${f.kind === "message" ? `<details class="hood" ${(f.check_before_sending || []).length || (f.code_flags || []).length ? "open" : ""}><summary>Notes and checks${(f.check_before_sending || []).length + (f.code_flags || []).length ? ` · <span class="flagc">${(f.check_before_sending || []).length + (f.code_flags || []).length} to check</span>` : ""}</summary>
+          ${list("Check before sending", [...(f.code_flags || []), ...(f.check_before_sending || [])].map(esc), "warn")}
+          ${list("Your notes applied", (f.notes_applied || []).map(x => `${esc(x.note)} <span class="muted">(${esc(x.source || "")})</span>: ${esc(x.how || "")}`))}
+          ${list("Left out", (f.excluded || []).map(x => `${esc(x.what)}: <span class="muted">${esc(x.why || "")}</span>`))}
+          ${list("Facts and sources", (f.facts || []).map(x => `${esc(x.fact)} <span class="muted">(${esc(x.source || "")})</span>`))}
+        </details>` : ""}
+        ${f.kind === "message" ? "" : (() => {  // closed by default; the summary says when something needs a look before sending
           const flags = (f.leaks || []).length + (f.unconfirmed || []).length + (f.conflicts || []).length + (f.questions || []).filter(x => x.answered !== "yes").length;
           return `<details class="hood"><summary>Reasoning and checks${flags ? ` · <span class="flagc">${flags} to check before sending</span>` : ""}</summary>
         ${(f.questions || []).length ? `<div class="qcov">${f.questions.map(x => `<span class="tag ${x.answered === "yes" ? "ok" : x.answered === "partly" ? "warn" : "bad"}" title="${esc(x.where || "")}">${esc(firstSentence(x.q, 60))}</span>`).join("")}</div>` : ""}
@@ -1828,6 +1849,7 @@ function archTurn(t, n) {
         ${list("Not confirmed in an ADR, spec or code", (f.unconfirmed || []).map(c => esc(c.msg)), "warn")}
         ${list("Worth asking the client", (f.client_questions || []).map(esc))}
         </details>`; })()}
+        ${(f.edit_log || []).length ? `<details class="hood"><summary>Review edits (${f.edit_log.length}): ${Object.entries(f.edit_log.reduce((m, e) => (m[e.check] = (m[e.check] || 0) + 1, m), {})).map(([k, v]) => `${v} ${esc(k)}`).join(", ")}</summary>${f.edit_log.map(e => `<div class="claim"><div><span class="tag ${e.check === "untagged" ? "" : "warn"}">${esc(e.check)}</span>${e.owner ? ` <span class="tag ${e.owner === "kept" ? "ok" : "bad"}">you ${e.owner === "kept" ? "kept it" : "changed it"}</span>` : ""}</div>${e.before ? `<div class="muted"><s>${esc(e.before)}</s></div>` : ""}${e.after ? `<div>${esc(e.after)}</div>` : ""}</div>`).join("")}</details>` : ""}
         <details class="hood"><summary>Claims and sources (${claims.length})</summary>${claims.map(c => `<div class="claim"><div><span class="tag ${{ confirmed: "ok", revised: "warn", refuted: "bad", unsupported: "bad" }[c.outcome] || ""}">${esc(c.outcome || "unchecked")}</span> ${esc(c.text)}${c.shareable === false ? ' <span class="muted">(internal)</span>' : ""}</div>${c.review ? `<div class="muted" style="font-size:12px">${esc(c.review)}</div>` : ""}${src(c)}</div>`).join("")}</details>
         <details class="hood"><summary>What was searched (${(f.searched || []).length})</summary><ul class="md">${(f.searched || []).map(x => `<li>${esc(x)}</li>`).join("")}</ul></details>
       </div></div>` : ""}
@@ -1855,7 +1877,7 @@ async function renderArchQ() {
     ${q.busy ? "" : `<div class="bar"><button class="btn ghost sm" data-arch-archive>${icon("archive")}Archive</button></div>`}
     ${(q.feedback || []).length ? `<div class="fblist">${q.feedback.map(f => `<div class="fbitem">${f.rating ? icon(f.rating) : ""}${(f.tags || []).map(g => `<span class="tag">${esc(g)}</span>`).join("")}${f.note ? `<span>${esc(f.note)}</span>` : ""}</div>`).join("")}</div>` : ""}
     <div class="askbox"><textarea id="arch-f" rows="2" placeholder="Follow-up question" ${q.busy ? "disabled" : ""}>${esc(draft)}</textarea>
-      <div class="bar"><span class="grow"></span><div class="seg"><button class="${A.depth === "quick" ? "on" : ""}" data-arch-depth="quick">Quick</button><button class="${A.depth === "exhaustive" ? "on" : ""}" data-arch-depth="exhaustive">Exhaustive</button></div>
+      <div class="bar"><span class="grow"></span><div class="seg"><button class="${A.depth === "quick" ? "on" : ""}" data-arch-depth="quick">Quick</button><button class="${A.depth === "exhaustive" ? "on" : ""}" data-arch-depth="exhaustive">Exhaustive</button><button class="${A.depth === "message" ? "on" : ""}" data-arch-depth="message" title="Draft a message">Message</button></div>
         ${q.turns.some(t => t.final) ? `<button class="btn ghost sm" data-arch-sent ${q.busy ? "disabled" : ""} >${icon("check")}What I sent</button>` : ""}
         <button class="btn primary sm" data-arch-follow ${q.busy ? "disabled" : ""}>${icon("send")}Ask</button></div></div>
   </div>`;

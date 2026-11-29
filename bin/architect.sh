@@ -27,6 +27,18 @@ READ=(
 DENY=("Edit" "Write" "NotebookEdit" "Bash(gh pr create:*)" "Bash(gh pr comment:*)" "Bash(gh pr merge:*)" "Bash(gh issue create:*)" "Bash(gh issue comment:*)" "Agent")
 DIRS=(${(f)"$($PY -I -c 'import json,os,sys; m=(json.load(open(sys.argv[1])).get("modules") or {}).get("architect") or {}; print("\n".join(os.path.expanduser(d) for d in m.get("search_dirs") or ["~/Projects"]))' "$ROOT/config/brain.json")"})
 A="$ROOT/state/prompt-architect-$ID.md"; V="$ROOT/state/prompt-architect-verify-$ID.md"
+# Message mode (Nov 27): draft a broadcast or update in one run, every search in one parallel round, then code checks.
+MODE=$($PY -I -c 'import json,sys; t=json.load(open(sys.argv[1]))["turns"][-1]; print(t.get("depth",""))' "$ROOT/architect/$ID.json")
+if [[ "$MODE" == message ]]; then
+  M="$ROOT/state/prompt-architect-message-$ID.md"
+  $PY -I "$ROOT/bin/architect.py" message-prompt "$ID" "$M"
+  S=$(date +%s)
+  "$ROOT/bin/_claude.sh" "architect-$ID" "$M" --add-dir "${DIRS[@]}" --allowedTools "${READ[@]}" --disallowedTools "${DENY[@]}" || true
+  ALOG=$(ls -t "$ROOT"/logs/architect-$ID-*.log 2>/dev/null | grep -v "/architect-verify-" | head -1 || true)
+  (( $(stat -f %m "$ALOG" 2>/dev/null || echo 0) >= S )) || ALOG=""
+  $PY -I "$ROOT/bin/architect.py" message-apply "$ID" "$ALOG"
+  exit 0
+fi
 if [[ -n "${ARCH_ALOG:-}" && -f "$ARCH_ALOG" ]]; then
   ALOG="$ARCH_ALOG"   # resume: check and apply an answer that already ran (ARCH_ALOG=<its log>)
 else

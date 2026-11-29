@@ -215,6 +215,121 @@ def counts(final):
     return {"low": lv["low"], "medium": lv["medium"], "partly": len(partly), "partly_list": partly[:8]}
 
 
+# ---------- which check changed what (Nov 27) ----------
+# The reviewer returns `edits` tagged with the check behind each one. Code splits the draft and the final answer into
+# sentences, pairs what changed, and attributes each change to a tag (or to a revised claim, a leak, a missing question).
+# When the owner pastes what they sent, each verify edit is marked kept or changed by them. check_stats() rolls it up
+# for Performance: which checks change answers, and which of their changes the owner keeps.
+CHECKS = ("claim", "completeness", "brevity", "voice", "leak", "authority")
+
+
+def sentences(text):
+    out = []
+    for line in (text or "").splitlines():
+        for part in re.split(r"(?<=[.!?])\s+(?=[A-Z0-9\"(])", line.strip()):
+            if part.strip():
+                out.append(part.strip())
+    return out
+
+
+def _sim(a, b):
+    import difflib
+    a, b = (a or "").strip().lower(), (b or "").strip().lower()
+    if not a or not b:
+        return 0.0
+    if a in b or b in a:
+        return 0.9 if min(len(a), len(b)) >= 12 else 0.5
+    return difflib.SequenceMatcher(None, a, b).ratio()
+
+
+def hunks(a_text, b_text):
+    """[(before sentences, after sentences)] for each changed run between two texts."""
+    import difflib
+    a, b = sentences(a_text), sentences(b_text)
+    sm = difflib.SequenceMatcher(None, a, b, autojunk=False)
+    return [(a[i1:i2], b[j1:j2]) for op, i1, i2, j1, j2 in sm.get_opcodes() if op != "equal"]
+
+
+def edit_log(draft, final_text, ver, claims):
+    """Each change from the draft to the final answer, with the check that made it."""
+    ver = ver or {}
+    tags = [e for e in ver.get("edits") or [] if isinstance(e, dict)]
+    tags += [{"check": "claim", "ref": c.get("id"), "before": c.get("original_text"), "after": c.get("text")}
+             for c in claims or [] if c.get("outcome") == "revised" and c.get("original_text")]
+    tags += [{"check": "leak", "ref": l, "before": l, "after": ""} for l in ver.get("leaks") or [] if isinstance(l, str)]
+    out = []
+    for before, after in hunks(draft, final_text):
+        b, a = " ".join(before), " ".join(after)
+        # One changed run can hold several edits (a claim fix next to a leak cut): credit every tag that matches a
+        # sentence in it, each with its own words.
+        hit = []
+        for t in tags:
+            sc = max([_sim(t.get("before"), x) for x in before] + [_sim(t.get("after"), x) for x in after] + [0])
+            if sc >= 0.5 and t not in hit:
+                hit.append(t)
+        if hit:
+            for t in hit:
+                check = t.get("check") if t.get("check") in CHECKS else "other"
+                out.append({"check": check, "ref": str(t.get("ref") or "")[:80], "before": (t.get("before") or "")[:400] if t.get("before") else "",
+                            "after": (t.get("after") or "")[:400] if t.get("after") else ""})
+            continue
+        if not b and a and ver.get("missing_questions"):
+            out.append({"check": "completeness", "ref": "", "before": b, "after": a})
+        else:
+            out.append({"check": "untagged", "ref": "", "before": b, "after": a})
+    return out
+
+
+def owner_marks(log, final_text, sent_text):
+    """Per verify edit: did the owner's sent version keep it? Plus how many of the owner's own changes touched no edit."""
+    sent = sentences(sent_text)
+    marks = []
+    for e in log:
+        if e["after"]:
+            kept = max((_sim(e["after"], s) for s in sent), default=0) >= 0.8
+        else:   # a cut: kept unless the owner put it back
+            kept = max((_sim(e["before"], s) for s in sent), default=0) < 0.6
+        marks.append("kept" if kept else "changed")
+    touched = " ".join(e["after"] for e in log).lower()
+    own = [h for h in hunks(final_text, sent_text) if not any(_sim(x, touched) >= 0.5 for x in h[0])]
+    return marks, len(own)
+
+
+def check_stats():
+    """Per check, across every verified answer: answers it changed, edits, and (where the owner pasted what they sent)
+    how many of its edits they kept."""
+    import collections
+    rows = collections.defaultdict(lambda: {"answers": 0, "edits": 0, "kept": 0, "changed": 0})
+    total = {"answers": 0, "with_sent": 0, "owner_only": 0, "tagged_by_reviewer": 0}
+    for f in sorted(DIR.glob("*.json")):
+        try:
+            q = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        for t in q.get("turns") or []:
+            fin, ans = t.get("final") or {}, t.get("answer") or {}
+            if not t.get("verify") or not fin:
+                continue
+            total["answers"] += 1
+            total["tagged_by_reviewer"] += bool(t["verify"].get("edits"))
+            log = fin.get("edit_log") or edit_log(ans.get("shareable_answer"), fin.get("shareable_answer"), t["verify"], fin.get("claims"))
+            marks = [None] * len(log)
+            if (t.get("sent") or {}).get("text"):
+                total["with_sent"] += 1
+                marks, own = owner_marks(log, fin.get("shareable_answer"), t["sent"]["text"])
+                total["owner_only"] += own
+            for check in {e["check"] for e in log}:
+                rows[check]["answers"] += 1
+            for e, m in zip(log, marks):
+                r = rows[e["check"]]
+                r["edits"] += 1
+                if m:
+                    r[m] += 1
+    order = list(CHECKS) + ["other", "untagged"]
+    return {"total": total, "checks": [{"check": k, **rows[k]} for k in order if k in rows]}
+
+
+
 def confidence(final):
     """Confidence from the checker's results, not the model's self-rating (Nov 18: 10 of 14 answers said "medium" with no
     rule behind it). Returns (level, reasons): what keeps it from high, in a few words each.
@@ -254,9 +369,10 @@ def words(t):
 
 def numbers(text):
     """The question numbers a message uses: "1." or "1)" at the start of a line, and in an answer also "1 and 2.",
-    "1/2." or "1-2." (one block answering several)."""
+    "1/2." or "1-2." (one block answering several). "1;" and "1:" count when words follow (Nov 27: a client wrote "1;" and
+    the answer's correct 1 to 6 looked misnumbered, costing an extra rewrite and review); "10:30" does not."""
     out = set()
-    for m in re.finditer(r"(?m)^\s*(\d{1,2})(?:\s*(?:and|/|-|,|&)\s*(\d{1,2}))*\s*[.)]", text or ""):
+    for m in re.finditer(r"(?m)^\s*(\d{1,2})(?:\s*(?:and|/|-|,|&)\s*(\d{1,2}))*\s*(?:[.)]|[;:](?=\s*[A-Za-z]))", text or ""):
         out |= {int(x) for x in re.findall(r"\d{1,2}", m.group(0))}
     return out
 
@@ -376,7 +492,13 @@ def lanes_for(i):
     """The research lanes for a question. With three or more numbered questions, docs and Slack are each split in two by
     question, four lanes at once (Nov 20: one lane per source took 3.5 minutes; the slowest lane sets the time)."""
     q = load(i)
-    nums = sorted(numbers(next(t for t in reversed(q["turns"]) if t.get("kind") != "revise")["question"]))
+    import sa_search
+    msg = next(t for t in reversed(q["turns"]) if t.get("kind") != "revise")["question"]
+    # Every question the client numbered must be in a lane (Nov 27: "1;" went unparsed and question 1 was never
+    # researched). The splitter and the number reader must agree; when they don't, both lanes take everything.
+    nums = sorted(numbers(msg))
+    if set(sa_search.split_questions(msg)) - set(nums):
+        return [("docs", ""), ("live", "")]
     if len(nums) < 3:
         return [("docs", ""), ("live", "")]
     half = (len(nums) + 1) // 2
@@ -397,19 +519,25 @@ def lane_prompt(i, lane, out, digest=None, qs=""):
         src = ("Snapshots under `state/snapshots/sa/` (read `state/snapshots/sa/MANIFEST.md` first), by authority:\n"
                + "\n".join(f"{n}. {a}" for n, a in enumerate(auth, 1))
                + "\n- Other local repos in the search folders you were given."
+               + "\n- Secondary: the Drive sheets and docs read ahead into `state/snapshots/drive/` (see its `MANIFEST.md`): the "
+                 "partner tracker and the API key sheet's partner columns name live partners, solvers and routes (Nov 27: a "
+                 "route question missed a solver listed there)."
                + ("\n- GitHub PRs and issues: " + ", ".join(f"`gh pr list -R {r} --search \"<terms>\" --state all`, `gh issue list -R {r} --search \"<terms>\"`" for r in gh) if gh else ""))
-        dig = Path(digest).read_text() if digest and Path(digest).exists() else ""
+        dig = lane_digest(digest, qs)
         extra = ((f"- Your questions: {qs}. Another run searches the docs for the others; cover yours thoroughly and skip theirs.\n" if qs else "")
                  + "- Do not search Slack, Drive or other connected apps: the other run covers them.\n"
-                 "- Code already searched every snapshot for the question's terms. Start from its digest below: open what it points "
-                 "to, then search only for what it misses (other phrasings, related terms).\n\n## Code's search digest\n" + (dig or "(no hits)"))
+                 "- Code already searched every snapshot for your questions' terms, and the passages around each hit are below. "
+                 "Work from them first: open a file only when a passage is cut short or you need what surrounds it, then search "
+                 "only for what they miss (other phrasings, related terms).\n\n## Code's search results for your questions\n" + (dig or "(no hits)"))
     else:
-        src = ("The connected apps: Slack (several phrasings per question, the last 60 days, the relevant channels, threads read in full), "
+        src = ("The connected apps: Slack (several phrasings per question, the last 60 days, the relevant channels, threads read in full; "
+               "set `include_bots: true` on searches, because partner broadcasts such as launch-timeline updates are posted by a bot and "
+               "Slack search leaves bot posts out by default), "
                "Drive meeting notes, and the issue tracker. Search Slack on every client question, even when you expect the docs to cover it.")
         focus = (f"- Your questions: {qs}. Another run searches Slack for the others; cover yours thoroughly and skip theirs.\n" if qs else "")
+        twin = f"state/sa-lane-docs{lane[4:]}-{i}.json"   # live1 reads docs1: only the findings for its own questions
         extra = (focus + f"- Do not search the local snapshots or repos: the other run covers them.\n"
-                 f"- After your first round, read whichever of `state/sa-lane-docs-{i}.json`, `state/sa-lane-docs1-{i}.json` and "
-                 f"`state/sa-lane-docs2-{i}.json` exist (the docs runs' findings so far). "
+                 f"- After your first round, read `{twin}` if it exists (the docs run's findings so far for your questions). "
                  "Search Slack for the newest status of anything it marks undecided, undated or missing, and for any route it doesn't list.")
     ctx = f"Client or context: {q['context']}\n" if q.get("context") else ""
     earlier = [f"Q: {t['question']}\nA: {(t.get('final') or {}).get('shareable_answer', '')}" for t in q["turns"][:-1] if not t.get("auto_tighten")]
@@ -418,7 +546,32 @@ def lane_prompt(i, lane, out, digest=None, qs=""):
                 + "\n\n".join(earlier) + "\n")
     tpl = sa_fill((ROOT / "prompts" / "architect-lane.md").read_text())
     Path(out).write_text(tpl.replace("{{LANE_SOURCES}}", src).replace("{{LANE_EXTRA}}", extra).replace("{{NOW}}", now())
-                         .replace("{{QUESTION}}", turn["question"]).replace("{{CONTEXT}}", ctx))
+                         .replace("{{QUESTION}}", lane_question(turn["question"], qs)).replace("{{CONTEXT}}", ctx))
+
+
+def lane_question(text, qs):
+    """Only the lane's own numbered questions (Nov 27): the rest of the client's message isn't its work."""
+    import sa_search
+    want = [int(x) for x in str(qs or "").split(",") if x.strip().isdigit()]
+    parts = sa_search.split_questions(text)
+    if not want or not parts:
+        return text
+    mine = [parts[n] for n in want if n in parts]
+    others = sorted(set(parts) - set(want))
+    return "\n\n".join(mine) + (f"\n\n(The client asked {len(parts)} questions; another run covers {', '.join(map(str, others))}.)" if others else "")
+
+
+def lane_digest(base, qs):
+    """The code search results for the lane's questions only: the per-question digests sa_search.py wrote."""
+    if not base:
+        return ""
+    b = Path(base)
+    want = [int(x) for x in str(qs or "").split(",") if x.strip().isdigit()]
+    files = [b.with_name(f"{b.stem}-q{n}.md") for n in want] if want else sorted(b.parent.glob(b.stem + "-q*.md"))
+    parts = [f"#### Question {f.stem.rsplit('-q', 1)[-1]}\n{f.read_text()}" for f in files if f.exists() and f.read_text().strip()]
+    if parts:
+        return "\n\n".join(parts)
+    return b.read_text() if b.exists() else ""
 
 
 def draft(i, log):
@@ -514,8 +667,8 @@ def lanes_block(i, since):
     return ("\n\n## Research already done\nTwo runs searched the sources in parallel: docs (snapshots, repos, GitHub) and live "
             "(Slack, Drive, the issue tracker). Write the answer from their findings. You have no search tools: if a client question "
             "can't be answered from the findings, say what is missing in `gaps`. Code, ADRs, specs and published docs are the source of "
-            "truth: when a primary finding and a secondary one (Slack, Drive, ledgers) disagree, answer with the primary one and put the "
-            "other in `internal_notes` as a possible docs gap. Use secondary findings for plans, dates and what the docs don't cover.\n\n**Cite findings by id, don't copy them.** Each "
+            "truth: when a primary finding and a secondary one (Slack, Drive, ledgers) disagree about how something works today, answer with the primary one and put the "
+            "other in `internal_notes` as a possible docs gap. Use secondary findings for plans, dates and what the docs don't cover. A doc describing today (testnet, private mainnet) doesn't overrule a newer team statement about a state the docs don't describe yet (public launch, the next upgrade): answer with that statement as a plan (\"not needed once public launches\"), never \"we'll confirm\".\n\n**Cite findings by id, don't copy them.** Each "
             "claim is `{\"id\": \"C1\", \"text\": \"...\", \"shareable\": true, \"findings\": [\"d3\", \"s2\"]}` with no `sources`: code copies "
             "each finding's source and quote in. Leave `searched` empty; code fills it.\n\n" + "\n\n".join(out))
 
@@ -612,6 +765,7 @@ def apply(i, alog, vlog):
             final["questions"] = ver["questions"]   # the reviewer's view of coverage, against the answer as it now reads
         final["voice_fixes"] = ver.get("voice_fixes") or []
         final["verified"] = True
+        final["edit_log"] = edit_log(ans.get("shareable_answer", ""), final["shareable_answer"], ver, final["claims"])
     final["unconfirmed"] = checks.architect_claims(final["claims"])  # K10
     final["model_confidence"] = final.get("confidence")
     final["confidence"], final["confidence_why"] = confidence(final)
@@ -640,9 +794,67 @@ def apply(i, alog, vlog):
     save(q)
 
 
+
+# ---------- message mode (Nov 27) ----------
+# "Draft a message": a broadcast or update the owner sends (Pylon, Slack). One run, every search in one parallel round
+# (the owner's DMs with the people named, the reference person's past messages, the ledger, docs and Slack for the
+# facts), then the draft with each of the owner's notes accounted for. No lanes and no verify pass: code checks the
+# links and the prose instead. Built from a hand-run that took about 3 minutes (a partner broadcast).
+URL = re.compile(r"https?://[^\s<>|)\]\"'`*]+")
+
+
+def message_prompt(i, out):
+    q = load(i)
+    turn = q["turns"][-1]
+    ctx = f"Context: {q['context']}\n" if q.get("context") else ""
+    earlier = [f"Ask: {t['question']}\nDraft: {(t.get('final') or {}).get('shareable_answer', '')}" for t in q["turns"][:-1]]
+    if turn.get("kind") == "revise":
+        ctx += "\nThis revises the draft below. Change what the owner asked; keep the rest:\n\n" + "\n\n".join(earlier[-1:]) + "\n"
+    elif earlier:
+        ctx += "\nEarlier in this thread:\n\n" + "\n\n".join(earlier) + "\n"
+    tpl = (ROOT / "prompts" / "architect-message.md").read_text()
+    Path(out).write_text(tpl.replace("{{QUESTION}}", turn["question"]).replace("{{CONTEXT}}", ctx).replace("{{NOW}}", now()))
+
+
+def message_checks(ans):
+    """Code checks on a message draft: every link traced to where the run found it, no AI-prose tics or em dashes."""
+    import prose_lint  # noqa: E402
+    draft = ans.get("draft") or ""
+    found = " ".join(json.dumps(x) for x in (ans.get("links") or []) + (ans.get("facts") or []))
+    flags = []
+    for u in sorted(set(URL.findall(draft))):
+        if u.rstrip(".,") not in found:
+            flags.append(f"Link not traced to a source the run read: {u}")
+    if "\u2014" in draft:
+        flags.append("Has an em dash")
+    tics = prose_lint.summary(draft, 6)
+    if tics:
+        flags.append("Reads like AI: " + tics)
+    return flags
+
+
+def message_apply(i, alog):
+    q = load(i)
+    turn = q["turns"][-1]
+    turn.pop("pending", None)
+    ans = last_json(Path(alog).read_text() if alog and Path(alog).exists() else "")
+    if not ans or not ans.get("draft"):
+        turn["error"] = (Path(alog).read_text()[-600:] if alog and Path(alog).exists() else "") or "The draft run returned nothing."
+        save(q)
+        return
+    turn["answer"] = ans
+    turn["made_by"] = {"run": run_of(alog), "job": "architect"}
+    turn["final"] = {"kind": "message", "shareable_answer": ans["draft"], "notes_applied": ans.get("notes_applied") or [],
+                     "facts": ans.get("facts") or [], "links": ans.get("links") or [],
+                     "check_before_sending": ans.get("check_before_sending") or [], "excluded": ans.get("excluded") or [],
+                     "searched": ans.get("searched") or [], "code_flags": message_checks(ans), "claims": [], "verified": False}
+    q["status"] = "done"
+    save(q)
+
 if __name__ == "__main__":
     cmd = sys.argv[1]
     {"prompt": lambda: prompt(*sys.argv[2:4]), "verify-prompt": lambda: verify_prompt(*sys.argv[2:5]),
+     "message-prompt": lambda: message_prompt(*sys.argv[2:4]), "message-apply": lambda: message_apply(*sys.argv[2:4]),
      "apply": lambda: apply(*sys.argv[2:5]), "lane-prompt": lambda: lane_prompt(*sys.argv[2:7]),
      "lanes": lambda: print("\n".join(f"{n} {qs}" for n, qs in lanes_for(sys.argv[2]))),
      "lane-save": lambda: lane_save(*sys.argv[2:5]), "draft": lambda: draft(*sys.argv[2:4])}[cmd]()

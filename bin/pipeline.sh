@@ -29,6 +29,9 @@ source "$ROOT/bin/_lead_tools.zsh"
 SOURCE_DIRS=$(/opt/homebrew/bin/python3 -I -c 'import json,os,sys; c=json.load(open(sys.argv[1])); print(" ".join(os.path.expanduser(d) for d in c.get("source_dirs") or []) or sys.argv[2])' "$ROOT/config/brain.json" "$ROOT")
 render() { sed -e "s|{{AREA}}|$AREA|g" -e "s|{{AREA_TITLE}}|$TITLE|g" -e "s|{{NOW}}|$NOW|g" -e "s|{{DATE}}|$DATE|g" -e "s|{{RUN}}|$RUN|g" "$@"; }
 
+# 0. Drive docs, sheets and unread attachments, read ahead when due (bin/source_snapshot.py)
+bin/source_snapshot.sh || echo "source snapshot failed" >&2
+
 # 1. Scout
 bin/prefetch.sh "$AREA" || echo "prefetch failed" >&2
 PREV=$(cat "state/$AREA.last_run" 2>/dev/null || echo "24 hours ago")

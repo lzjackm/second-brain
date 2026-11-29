@@ -3,6 +3,10 @@
 snapshot source with ripgrep, as a digest the docs lane starts from. A run spent 25 model turns on greps like these;
 code does them in about a second.
 
+Nov 27: one digest per numbered client question (`<out>-q<n>.md`), each with the passages around its hits (a few
+lines either side, merged and capped), so a research lane gets exactly its own questions' material and opens a file
+only when a passage isn't enough. An unnumbered question gets one digest at `<out>`.
+
 Usage: sa_search.py <question id> <out.md>
 """
 import json
@@ -16,6 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SNAP = ROOT / "state" / "snapshots" / "sa"
 RG = "/opt/homebrew/bin/rg"
 MAX_TERMS, MAX_FILES, MAX_LINES, TOO_COMMON, PLAIN_MAX, CAP = 28, 4, 3, 400, 60, 30000
+WINDOW, PASSAGE_MAX, PER_FILE, Q_CAP = 4, 900, 2, 12000   # passage lines either side, chars per passage, passages per file, chars per question
 STOP = set("""about above after again against because before being below between could does doing during each every
 further having here itself just more most other ourselves same should some such than that their theirs them
 themselves then there these they this those through under until very what when where which while whom will with
@@ -51,6 +56,68 @@ def rg(term):
     return [ln for ln in r.stdout.splitlines() if ln]
 
 
+def passages(path, line_nos):
+    """The text around the hit lines of one file, windows merged, at most PER_FILE passages."""
+    try:
+        lines = Path(path).read_text(errors="ignore").splitlines()
+    except OSError:
+        return []
+    spans = []
+    for n in sorted(set(line_nos)):
+        lo, hi = max(0, n - 1 - WINDOW), min(len(lines), n + WINDOW)
+        if spans and lo <= spans[-1][1]:
+            spans[-1][1] = max(spans[-1][1], hi)
+        else:
+            spans.append([lo, hi])
+    out = []
+    for lo, hi in spans[:PER_FILE]:
+        text = "\n".join(lines[lo:hi]).strip()
+        out.append(f"  lines {lo + 1}-{hi}:\n```\n{text[:PASSAGE_MAX]}{' ...' if len(text) > PASSAGE_MAX else ''}\n```")
+    return out
+
+
+def split_questions(text):
+    """{number: that question's text} for a message numbered "1." / "1)" / "1;" / "1:" at line starts; {} otherwise."""
+    marks = list(re.finditer(r"(?m)^\s*(\d{1,2})\s*(?:[.)]|[;:](?=\s*[A-Za-z]))", text or ""))
+    out = {}
+    for k, m in enumerate(marks):
+        end = marks[k + 1].start() if k + 1 < len(marks) else len(text)
+        out[int(m.group(1))] = text[m.start():end].strip()
+    return out if len(out) >= 2 else {}
+
+
+def digest_with_passages(question, cap=Q_CAP):
+    """The digest for one question: per distinctive term, the files it hits and the passages around the hits."""
+    parts, kept, plain, seen = [], 0, 0, set()
+    ts, special = terms(question)
+    for n, t in enumerate(ts):
+        if kept >= MAX_TERMS:
+            break
+        hits = rg(t)
+        word = n >= special
+        if not hits or len(hits) >= (PLAIN_MAX if word else TOO_COMMON) or (word and plain >= 4):
+            continue
+        kept += 1
+        plain += word
+        by = {}
+        for ln in hits:
+            f, no, _ = (ln.split(":", 2) + ["", ""])[:3]
+            if no.isdigit():
+                by.setdefault(f, []).append(int(no))
+        files = sorted(by, key=lambda f: -len(by[f]))[:MAX_FILES]
+        block = [f"### `{t}` ({len(hits)} lines in {len(by)} files)"]
+        for f in files:
+            new = [x for x in by[f] if (f, x) not in seen]
+            seen |= {(f, x) for x in by[f]}
+            ps = passages(f, new[:MAX_LINES * 2]) if new else []
+            block.append(f"- {Path(f).relative_to(SNAP)}" + ("\n" + "\n".join(ps) if ps else " (passages shown under an earlier term)"))
+        parts.append("\n".join(block))
+        if sum(len(x) for x in parts) > cap:
+            break
+    body = "\n\n".join(parts)
+    return body[:cap] + ("\n\n(cut at the size cap)" if len(body) > cap else "")
+
+
 def digest(question):
     parts, kept, plain = [], 0, 0
     ts, special = terms(question)
@@ -77,4 +144,13 @@ def digest(question):
 if __name__ == "__main__":
     q = json.loads((ROOT / "architect" / f"{sys.argv[1]}.json").read_text())
     turn = next(t for t in reversed(q["turns"]) if t.get("kind") != "revise")   # the client's message, not a rewrite request
-    Path(sys.argv[2]).write_text(digest(turn["question"]))
+    out = Path(sys.argv[2])
+    for old in out.parent.glob(out.stem + "-q*.md"):
+        old.unlink()
+    split = split_questions(turn["question"])
+    if split:
+        for n, text in split.items():
+            out.with_name(f"{out.stem}-q{n}.md").write_text(digest_with_passages(text))
+        out.write_text("")
+    else:
+        out.write_text(digest_with_passages(turn["question"], cap=CAP))

@@ -27,6 +27,8 @@ Checks
 - K18 brief (block): a high-stakes owner send that still fails bin/draft_gate.py after its automatic revision: what it
   read doesn't cover its class or the knowledge file's sources, chats weren't read back 7 days, or points lack the
   owner's sourced position without being left as [your call].
+- K19 skipped_snapshot (warn): basis.not_read names a source or attachment that state/snapshots/drive/ already holds
+  (bin/source_snapshot.py): the run had it on disk and didn't read it.
 - K17 adopts_recommendations (block): a draft giving direction point by point on someone else's list (a redline, legal
   or review comments) that didn't read the document under review, didn't read any chat with the people involved, or
   decides points its basis only assumes without leaving them as "[your call: ...]". Nov 25: a 16-point vendor contract reply took
@@ -184,6 +186,10 @@ def run(item):
             fail("K12", "block" if strict else "warn", "Doesn't record the ask it answers (who, when, whether you were named, who answered since)", cur)
         elif reply_gate.verdict(ask):
             fail("K12", "block", "Not yours to answer: " + reply_gate.verdict(ask), cur)
+    for s in pend:
+        held = skipped_snapshot(s)
+        if held:
+            fail("K19", "warn", "Says it didn't read " + held + ", which was already read ahead (state/snapshots/drive/)", s)
     if cur and draft_gate.gated(item) is cur and draft_gate.problems(item, cur):
         fail("K18", "block", "Not thought through yet: " + "; ".join(draft_gate.problems(item, cur))[:240], cur)
     if cur and is_owner(cur.get("owner")) and (cur.get("execute") or {}).get("kind") in SEND_KINDS and adopts_recommendations(item, cur):
@@ -216,6 +222,22 @@ POINT_LIST = re.compile(r"^\s*\d{1,2}[.)]\s", re.M)
 REVIEWED = re.compile(r"redline|contract|agreement|term sheet|comments|mark-?up|review", re.I)
 CHAT = re.compile(r"slack|\bdm\b|#\w|telegram|channel|call notes|meeting notes", re.I)
 UNDER_REVIEW = re.compile(r"redline|docx|\bdraft\b|agreement|contract|mark-?up", re.I)
+
+
+def skipped_snapshot(step, names=None):
+    """A source in basis.not_read that the read-ahead snapshot holds (K19), or None."""
+    missed = " | ".join(map(str, (step.get("basis") or {}).get("not_read") or [])).lower()
+    if not missed:
+        return None
+    if names is None:
+        import source_snapshot
+        names = source_snapshot.read_names()
+    norm = lambda t: re.sub(r"[\s_-]+", " ", t.lower())
+    for group in names:
+        group = [group] if isinstance(group, str) else group
+        if any(len(a) >= 6 and norm(a) in norm(missed) for a in group):
+            return group[0]
+    return None
 
 
 def adopts_recommendations(item, step):

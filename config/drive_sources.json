@@ -1,0 +1,4 @@
+{
+  "_doc": "Drive docs and sheets runs need often enough to read ahead (bin/source_snapshot.sh). Each has an `id` or a `search` (Drive title; newest match). Sheets may set `tabs` and `range` (columns, e.g. F:ZZ, a hard limit on what is read: use it to skip columns that hold secrets). `aliases` are the names runs use for it (checks.py K19). Example entry: {\"name\": \"Pricing sheet\", \"kind\": \"sheet\", \"id\": \"<drive file id>\", \"tabs\": [\"Summary\"], \"aliases\": [\"pricing sheet\"]}",
+  "sources": []
+}

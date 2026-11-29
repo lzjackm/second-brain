@@ -55,6 +55,7 @@ import agent_session  # noqa: E402
 import press  # noqa: E402
 import reply_gate  # noqa: E402  (the owner's presses: the only thing that lets the executor act)
 import self_task_gate  # noqa: E402  (Claude's own checks never reach the owner)
+import step_order  # noqa: E402
 import draft_gate  # noqa: E402  (a high-stakes draft shows what it read and the owner's position per point)
 import connectors  # noqa: E402  (config/connectors.json: what runs may read)  (Talk: the owner and a step's research agent)
 
@@ -242,6 +243,7 @@ def executor_watch():
                 spawn("execute.sh")
             reply_gate.sweep()        # retire replies that stopped being the owner's (bin/reply_gate.py)
             self_task_gate.sweep()    # Claude's own checks go to the fix queue (bin/self_task_gate.py)
+            step_order.sweep()        # a step that waits on a later one never comes first (bin/step_order.py)
             for a in draft_gate.sweep():   # high-stakes drafts show their thinking first (bin/draft_gate.py)
                 if a and not lock_live(f"revise-{a}"):
                     spawn("revise.sh", a)
@@ -1210,8 +1212,14 @@ def arch_get(qid):
     import checks  # noqa: E402
     for turn in q["turns"]:   # recomputed on read, so older answers follow the current rules (badge, marks, counts)
         f = turn.get("final")
-        if f:
+        if f and f.get("kind") != "message":
             f["unconfirmed"] = checks.architect_claims(f.get("claims"))
+            if turn.get("verify") and "edit_log" not in f:   # answers verified before edits were tagged (Nov 27)
+                f["edit_log"] = architect.edit_log((turn.get("answer") or {}).get("shareable_answer"), f.get("shareable_answer"), turn["verify"], f.get("claims"))
+            if (turn.get("sent") or {}).get("text") and f.get("edit_log"):
+                marks, _ = architect.owner_marks(f["edit_log"], f.get("shareable_answer"), turn["sent"]["text"])
+                for e, m in zip(f["edit_log"], marks):
+                    e["owner"] = m
             f["confidence"], f["confidence_why"] = architect.confidence(f)
             f["segments"], f["counts"] = architect.segments(f), architect.counts(f)
     if q["busy"]:
@@ -1242,7 +1250,7 @@ def arch_log(q, action, extra):
 
 def arch_post(qid, body):
     ARCH.mkdir(parents=True, exist_ok=True)
-    depth = body.get("depth") if body.get("depth") in ("quick", "exhaustive") else "exhaustive"
+    depth = body.get("depth") if body.get("depth") in ("quick", "exhaustive", "message") else "exhaustive"
     if qid is None:
         text = (body.get("question") or "").strip()
         if not text:
@@ -1478,6 +1486,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/jobs":
             jobs = jobs_report(7)
             return self.send(200, {"days": 7, "jobs": jobs, "total_cost": round(sum(j["cost"] for j in jobs), 2)})
+        if path == "/api/architect-checks":
+            import architect  # noqa: E402  (bin/)
+            return self.send(200, architect.check_stats())
         if path == "/api/stats":
             return self.send(200, stats())
         if path == "/api/synopsis":

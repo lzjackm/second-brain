@@ -16,11 +16,14 @@ LATE = [{"source": "staking-spec.md", "days": 10, "last_read": "2026-11-14", "ki
 
 class SourceAlert(unittest.TestCase):
     def setUp(self):
+        self.saved_remedy = lf.remedy
+        lf.remedy = lambda now: False   # never start the real launchd job from a test
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
         self.now = datetime(2026, 11, 24, 9, tzinfo=timezone.utc)
 
     def tearDown(self):
+        lf.remedy = self.saved_remedy
         self.tmp.cleanup()
 
     def items(self):
@@ -34,7 +37,8 @@ class SourceAlert(unittest.TestCase):
         it = its[0]
         self.assertEqual(it["status"], "open")
         self.assertEqual(it["due"], "2026-11-24")
-        self.assertIn("Reconnect Claude Docs", it["steps"][0]["text"])
+        self.assertEqual(it["steps"][0]["execute"]["kind"], "approve_fix")   # Nov 29: a fix to approve, not a chore
+        self.assertIn("docs-sync", it["steps"][0]["spec"])
         self.assertIn("1 source (10 days)", it["title"])
         lf.source_alert(self.now, self.dir, [])
         self.assertEqual(self.items()[0]["status"], "done")
@@ -46,3 +50,18 @@ class SourceAlert(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Remedy(unittest.TestCase):
+    """Nov 29: unread Claude Docs start the local docs-sync job first; the owner sees an item only if that can't run."""
+
+    def test_started_remedy_holds_the_alert(self):
+        saved = lf.remedy
+        try:
+            lf.remedy = lambda now: True
+            with tempfile.TemporaryDirectory() as d:
+                lf.source_alert(datetime(2026, 11, 29, 9, tzinfo=timezone.utc), Path(d), LATE)
+                self.assertEqual(list(Path(d).glob("*.json")), [])
+        finally:
+            lf.remedy = saved
+

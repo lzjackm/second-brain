@@ -9,5 +9,6 @@
   "distill": "",
   "learn": "claude-sonnet-5-5",
   "calendar": "claude-sonnet-5-5",
-  "execcall": "haiku"
+  "execcall": "haiku",
+  "source-snapshot": "claude-sonnet-5-5"
 }

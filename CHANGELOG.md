@@ -2,6 +2,19 @@
 
 Releases of the second-brain template. Run `/update-brain` to pull one in.
 
+## v0.5.14 (2026-11-29)
+
+- **Draft a message in about a minute.** The Solution Architect has a Message mode for broadcasts and team updates. One run fires every search at once: your DMs with the people you name (your notes and links, with forwarded messages read in their thread), the reference person's past messages, and the decision log, docs, Slack and Drive copies for the facts. It returns the draft, your notes applied or left out with a reason, the facts with their sources, and what to check before sending. Code traces every link in the draft to where the run found it.
+- **Which review check changed what.** The reviewer tags each edit with its check (claim, completeness, brevity, voice, leak, authority). Each answer lists its edits, and Performance shows per check how many answers it changed and how many of its edits you kept, once you paste what you sent.
+- **Faster research on multi-question messages.** Code searches each numbered question separately and hands each research run the passages around its hits, scoped to its own questions. Every numbered question must have a run before research starts, and "1;" and "1:" now count as question numbers.
+- **Plans beat today's docs for future states.** A doc describing a test network doesn't overrule a newer team statement about a later release: the answer gives the statement as a plan. Slack searches include bot posts, where broadcasts often live.
+- **Sources read ahead.** `bin/source_snapshot.sh` reads the Drive docs and sheets in `config/drive_sources.json`, and attachments open items couldn't read (found in Gmail or Drive), into `state/snapshots/drive/` before each pipeline run. Downloads are kept before the run's folder is deleted, text is extracted in the sandbox, and files with secret-looking text are withheld. Check K19 warns when a draft skipped a source already on disk.
+- **The source alert fixes before it asks.** When tracked sources go unread, it first starts your local catch-up job (`docs_sync_job` in the ledger config), and only then opens an item, whose step is Approve fix.
+- **Queue fixes:**
+  - A second action on the same item within the 5-second undo window sends the first instead of dropping it.
+  - A step that waits on another ("once settled") never shows before the step it waits for.
+  - Closing a step while another is pending says what's next.
+
 ## v0.5.13 (2026-11-25)
 
 - **High-stakes drafts show their thinking first.** An external reply, a decision, or a reply that answers a list point by point (a redline, review comments) carries a brief: each source read, with its kind and dates, and, for each point, your newest stated position and where you said it. Someone else's recommendation is never treated as your position, and a point no source settles stays in the draft as `[your call: A or B]`. A draft without a brief goes back for one automatic revision before you see it (`bin/draft_gate.py`); if it still fails, check K18 blocks the send.
