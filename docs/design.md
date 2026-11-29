@@ -32,3 +32,19 @@ Chrome DevTools, in the sandboxed ux-lab tools), and the same measurements run o
   "No reply in Nd" on someone else's step is grey.
 - **Still open:** colour sprawl (16 near-duplicate pairs, mostly layered translucent whites) and the spacing scale
   (67/100: stray 9, 11 and 18px paddings) are next.
+
+## Nov 29 refresh: triage speed
+
+Patterns from Refero (Jace, Missive, Linear, Cushion, Rox), built on the tokens above; nothing new in colour or type.
+
+- **Sections.** Needs me and Waiting split into Overdue, Today and Next; the rest keeps priority order. Done groups by
+  the day it closed. One section alone shows no header.
+- **Row actions on hover.** Mark done (only the owner's own step with nothing to send), Snooze, Dismiss; Reopen in Done.
+- **Several at once.** Space, ⌘-click or ⇧-click picks rows; ⇧J/⇧K pick while moving. A bar offers Snooze, Done and
+  Dismiss; `s`, `⇧X` and `r` act on all picked rows; one Undo covers the batch; Esc clears.
+- **Snooze picker.** Presets (Later today, Tomorrow, Friday, Next week) and typed times ("in 3h", "fri 4pm", "dec 5").
+  The parsed time shows before you commit; times are ET.
+- **Empty list.** The statement sits in the reading pane, with real counts only (cleared today, in progress, waiting).
+- **Shortcuts.** `?` opens a searchable side sheet; `/` and ⌘K stay the command palette.
+- **Solution Architect runs.** The three known phases (Search, Write, Check), elapsed time and sources opened. No
+  invented percentages or time left: runs don't report a total.

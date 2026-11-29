@@ -714,6 +714,74 @@ kbd { font: 500 11px/16px var(--font); color: var(--ink-3); background: var(--fi
 body.kbnav .row.sel { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 70%, transparent); }
 
 @keyframes settle { from { opacity: 0; transform: translateY(2px) } to { opacity: 1; transform: none } }
+
+/* ---------- Nov 29 refresh: triage speed (Refero: Jace, Missive, Linear, Cushion, Rox) ---------- */
+/* List sections: Overdue and Today rise to the top; Done groups by day. A label, a count, no rule. */
+.lsec { display: flex; align-items: baseline; gap: 8px; padding: 14px 12px 4px 16px; font-size: 12px; font-weight: 500; color: var(--ink-3); }
+.lsec:first-child { padding-top: 4px; }
+.lsec .c { font-variant-numeric: tabular-nums; color: var(--ink-4); }
+.lsec.bad { color: var(--bad); }
+/* Row actions on hover (Jace): they cover the due text, on the row's own background. */
+.row .racts { position: absolute; top: 6px; right: 8px; display: none; gap: 2px; padding-left: 12px; border-radius: var(--r-sm);
+  background: linear-gradient(90deg, transparent, var(--rowbg, var(--surface)) 12px); }
+.row:hover .racts { display: flex; }
+.row:hover { --rowbg: color-mix(in srgb, var(--ink) 4.5%, var(--bg)); }
+.row.sel:hover { --rowbg: color-mix(in srgb, var(--ink) 8%, var(--bg)); }
+.racts button { width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--ink-3); cursor: pointer; }
+.racts button:hover { background: var(--select); color: var(--ink); }
+.racts button.bad:hover { color: var(--bad); }
+.racts svg.i { width: 15px; height: 15px; }
+.row { user-select: none; -webkit-user-select: none; }
+/* Picking several rows: a box in the left gutter on hover, always shown once one is picked. */
+.row .pick { position: absolute; left: 2px; top: 12px; width: 12px; height: 12px; border-radius: 3px; border: 1.5px solid var(--ink-4); background: var(--surface); display: none; align-items: center; justify-content: center; color: var(--on-primary); }
+.row:hover .pick, #rows.picking .pick { display: flex; }
+.row:hover::before, #rows.picking .row::before { opacity: 0; }
+.row .pick svg.i { width: 10px; height: 10px; stroke-width: 3; display: none; }
+.row.picked .pick { background: var(--accent); border-color: var(--accent); } .row.picked .pick svg.i { display: block; }
+.row.picked { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.row.picked.sel { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+#list { position: relative; }
+.bulk { position: absolute; left: 12px; right: 12px; bottom: 14px; z-index: 5; display: flex; align-items: center; gap: 4px; padding: 6px 6px 6px 14px; border-radius: 10px;
+  background: var(--raised-2); box-shadow: var(--shadow); animation: rise var(--t2) var(--out); }
+.bulk .n { font-weight: 600; margin-right: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.bulk .btn { padding: 0 8px; gap: 6px; }
+.bulk .btn { height: 28px; }
+#rows:has(+ .bulk) { padding-bottom: 72px; }
+/* The reading pane when the list is empty: one calm statement where the eye goes, with real counts (Cushion). */
+.clear { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding-bottom: 12vh; text-align: center; }
+.clear .big { width: 48px; height: 48px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); animation: pop 420ms cubic-bezier(.16,1,.3,1); }
+.clear .big svg.i { width: 22px; height: 22px; stroke-width: 2.25; }
+.clear .h { font-size: 16px; font-weight: 600; letter-spacing: -0.012em; }
+.clear .facts { font-size: 13px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.clear .facts b { color: var(--ink-2); font-weight: 500; }
+/* Snooze picker (Jace, Missive): type a time or pick one; the parsed time shows on the right before you commit. */
+.snz { width: 420px; }
+.snz .mi .when { margin-left: auto; color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.snz .mi.on .when { color: var(--ink-2); }
+.snz .none { padding: 10px 12px; color: var(--ink-3); font-size: 13px; }
+/* Shortcuts sheet (Linear): a side panel, grouped, searchable. */
+#keys { justify-content: flex-end; align-items: stretch; padding: 0; background: rgba(0,0,0,.25); }
+#keys .sheet { width: 340px; max-width: 100%; height: 100%; background: var(--raised); box-shadow: var(--shadow); display: flex; flex-direction: column; animation: slidein var(--t3) var(--spring); }
+#keys .khead { display: flex; align-items: center; padding: 16px 16px 10px; font-size: 15px; font-weight: 600; }
+#keys input { margin: 0 16px 8px; height: 32px; padding: 0 10px; border-radius: var(--r-sm); border: 1px solid var(--line-strong); background: var(--field); outline: none; }
+#keys input:focus { border-color: var(--focus); }
+#keys .kbody { overflow-y: auto; padding: 0 16px 24px; }
+#keys .kgrp { margin-top: 14px; font-size: 12px; font-weight: 500; color: var(--ink-3); }
+#keys .krow { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line-soft); font-size: 13px; }
+#keys .krow kbd + kbd { margin-left: 4px; }
+@keyframes slidein { from { transform: translateX(24px); opacity: 0 } to { transform: none; opacity: 1 } }
+/* Solution Architect run: three known phases with the current one live, plus elapsed time (Rox). */
+.runhead { display: flex; align-items: center; gap: 14px; font-size: 13px; }
+.runhead .ph { display: flex; align-items: center; gap: 6px; color: var(--ink-4); }
+.runhead .ph.done { color: var(--ink-3); } .runhead .ph.done svg.i { color: var(--ok); width: 14px; height: 14px; }
+.runhead .ph.now { color: var(--ink); font-weight: 500; }
+.runhead .ph .pip { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.runhead .ph.now .pip { background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); animation: pulse 1.2s ease-in-out infinite alternate; }
+.runhead .sep { width: 16px; height: 1px; background: var(--line-strong); }
+.runhead .el { margin-left: auto; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.runbar { height: 2px; border-radius: 2px; background: var(--line); overflow: hidden; margin: 10px 0 2px; }
+.runbar i { display: block; height: 100%; background: var(--accent); transition: width var(--t3) var(--out); }
+.runnow { margin-top: 10px; font-size: 13px; color: var(--ink-2); }
 </style>
 </head>
 <body>
@@ -739,6 +807,9 @@ body.kbnav .row.sel { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--acc
   <textarea id="fbx-note" rows="3" placeholder="What should it have done?"></textarea>
   <div class="actions"><button class="btn ghost" data-fbx="cancel">Cancel <kbd>esc</kbd></button><button class="btn primary" data-fbx="ok">Save <kbd>⌘↵</kbd></button></div></div></div>
 <div class="overlay" id="report"><div class="dialog report"><div class="rtop"><span class="h" id="report-title">Agent report</span><span class="grow"></span><button class="btn ghost sm" data-close-report>Close <kbd>esc</kbd></button></div><div class="md" id="report-body"></div></div></div>
+<div class="overlay" id="snz"><div class="palette snz"><input id="snz-in" placeholder="Snooze until…" autocomplete="off"><div class="plist" id="snz-list"></div></div></div>
+<div class="overlay" id="keys"><div class="sheet"><div class="khead">Keyboard shortcuts<span class="grow"></span><button class="iconbtn" data-keys-close title="Close">×</button></div>
+  <input id="keys-in" placeholder="Search shortcuts" autocomplete="off"><div class="kbody" id="keys-list"></div></div></div>
 <div id="toast"></div>
 <script>
 const CFG = /*BRAIN_CONFIG*/{};  // config/brain.json (public fields), filled in by app/server.py
@@ -829,7 +900,8 @@ const icon = n => `<svg class="i" viewBox="0 0 24 24">${ICON[n] || ""}</svg>`;
 const store = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
 const state = { items: [], leads: [], executor: false, revising: [], agents: [], chatting: [], today: 0, view: "queue", area: "all" /* fixed: the Areas filter was removed */, type: "all", sel: 0, synDate: null,
-  expanded: store("jb-expanded", false), mode: "ask", chat: false, seen: store("jb-seen", {}) };
+  expanded: store("jb-expanded", false), mode: "ask", chat: false, seen: store("jb-seen", {}),
+  picked: new Set() /* rows picked for one action on several items (ids) */, pickAnchor: null };
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const safeUrl = u => /^(https?:\/\/|\/(?!\/))/i.test(String(u ?? "").trim()) ? esc(String(u).trim()) : "#";  // links from runs: web or app paths only
@@ -913,9 +985,22 @@ async function loadMeta() {
   renderRail();
 }
 const inView = i => (VIEW_OF[i.status] || "queue") === state.view;
+/* List sections (Nov 29, after Jace, Missive and Linear). Needs me and Waiting: Overdue and Today rise to the top, the
+   rest stays in priority order. Done: by the day it closed. visible() sorts by section first, so the keyboard order
+   (state.sel) and the drawn order stay one list. */
+function section(i) {
+  if (state.view === "done") {
+    const d = daysUntil((i.updated || "").slice(0, 10));
+    return d === 0 ? [0, "Today"] : d === -1 ? [1, "Yesterday"] : d >= -6 ? [2, "This week"] : [3, "Earlier"];
+  }
+  if (!["queue", "waiting"].includes(state.view)) return [0, ""];
+  const n = daysUntil(i.due);
+  return n !== null && !isNaN(n) && n < 0 ? [0, "Overdue", "bad"] : n === 0 ? [1, "Today"] : [2, "Next"];
+}
 function visible() {
   return state.items.filter(inView).filter(i => state.area === "all" || i.area === state.area).filter(i => state.type === "all" || category(i) === state.type)
-    .sort(state.view === "done" ? (a, b) => (b.updated || "").localeCompare(a.updated || "") : (a, b) => (b.priority ?? 0) - (a.priority ?? 0) || (a.due || "9").localeCompare(b.due || "9"));
+    .sort(state.view === "done" ? (a, b) => (b.updated || "").localeCompare(a.updated || "")
+      : (a, b) => section(a)[0] - section(b)[0] || (b.priority ?? 0) - (a.priority ?? 0) || (a.due || "9").localeCompare(b.due || "9"));
 }
 const current = () => visible()[state.sel];
 const areas = () => [...new Set(state.items.map(i => i.area))].sort();
@@ -972,7 +1057,7 @@ function renderList() {
   const items = visible();
   if (state.sel >= items.length) state.sel = Math.max(0, items.length - 1);
   const types = ["all", ...Object.keys(CATS).filter(t => state.items.some(i => inView(i) && category(i) === t && (state.area === "all" || i.area === state.area)))];
-  const empty = EMPTY[state.view];
+  state.picked.forEach(id => { if (!items.some(i => i.id === id)) state.picked.delete(id); });  // picked rows that left the list
   const keep = $("rows")?.scrollTop || 0, selId = items[state.sel]?.id, moved = selId !== renderList.selId;
   // Remember where each row sat, so rows that move after this render glide there instead of jumping (FLIP).
   const sameList = renderList.view === state.view, before = {};
@@ -983,15 +1068,7 @@ function renderList() {
     <div class="lhead"><div class="t">${VIEWS.find(v => v[0] === state.view)[1]}<span class="c">${items.length || ""}</span>
         ${state.type !== "all" && CATS[state.type] ? `<button class="fpill" data-type="all" title="Clear filter">${esc(CATS[state.type][0])}${icon("x")}</button>` : ""}
         <span class="grow"></span>${state.view === "queue" ? `<button class="iconbtn" data-todo="open" title="New to-do (N)">${icon("plus")}</button>` : ""}${types.length > 2 && state.view !== "done" ? `<button class="iconbtn" data-menu="filter" title="Filter by category">${icon("more")}</button>` : ""}</div></div>
-    <div id="rows">${!state.loaded ? skelRows(6) : items.length ? items.map((i, n) => {
-      const p = i.priority ?? 0, ss = steps(i), cs = curStep(i);
-      return `<div class="row ${n === state.sel ? "sel" : ""} ${p >= 75 ? "p-hot" : ""}" data-n="${n}" data-id="${esc(i.id)}">
-        <div class="tline">${state.type === "all" ? catDot(i) : ""}<div class="title">${esc(plain(i.title))}</div>${unread(i) ? '<span class="unread" title="New reply"></span>' : ""}${aging(i) ? '<span class="aging" title="Over 12 hours"></span>' : ""}
-          ${["progress"].includes(state.view) || (state.view === "waiting" && i.status === "snoozed") || (state.view === "done" && i.status !== "done") ? statusTag(i) : ""}${state.view !== "done" ? dueTag(i.due) + staleTag(i) : ""}</div>
-        ${rowNext(i) && !sameText(rowNext(i), i.title) ? `<div class="next">${rowNext(i)}</div>` : ""}
-      </div>`; }).join("")
-      : `<div class="empty">${state.view === "queue" ? `<div class="big">${icon("check")}</div>` : ""}<div class="h">${empty[0]}</div><div>${empty[1]}</div>
-         ${state.view === "queue" && (count("progress") + count("waiting")) ? `<div class="muted" style="font-size:13px">${count("progress")} in progress · ${count("waiting")} waiting on others</div>` : ""}</div>`}</div>`;
+    <div id="rows" class="${state.picked.size ? "picking" : ""}">${!state.loaded ? skelRows(6) : items.length ? listRows(items) : ""}</div>${bulkBar()}`;
   $("rows").scrollTop = keep;  // the 8s refresh rebuilds the list; keep the owner's place
   if (sameList && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
     document.querySelectorAll("#rows .row").forEach(r => {
@@ -1001,6 +1078,73 @@ function renderList() {
     });
   }
   if (moved) document.querySelector(".row.sel")?.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+}
+
+/* An empty list (Nov 29, after Cushion): one statement in the reading pane, and under it only counts that are real. */
+function clearPane() {
+  const [h] = EMPTY[state.view] || ["Nothing here"];
+  let facts = [];
+  if (state.view === "queue") {
+    if (Date.now() - (clearPane.at || 0) > 60000) { clearPane.at = Date.now(); fetch("/api/stats").then(r => r.json()).then(j => { const n = j.cleared_today || 0; if (n !== state.today) { state.today = n; if (!current()) renderDetail(); } }).catch(() => {}); }
+    facts = [state.today && `<b>${state.today}</b> cleared today`, count("progress") && `<b>${count("progress")}</b> in progress`, count("waiting") && `<b>${count("waiting")}</b> waiting on others`].filter(Boolean);
+  }
+  return `<div class="clear">${state.view === "queue" ? `<div class="big">${icon("check")}</div>` : ""}<div class="h">${esc(h)}</div>${facts.length ? `<div class="facts">${facts.join(" · ")}</div>` : ""}</div>`;
+}
+function listRows(items) {
+  const secs = new Set(items.map(i => section(i)[1])), heads = secs.size > 1;  // one section alone needs no header
+  let last = null;
+  return items.map((i, n) => {
+    const [, lab, tone] = section(i), p = i.priority ?? 0;
+    const head = heads && lab !== last ? `<div class="lsec ${tone || ""}">${lab}<span class="c">${items.filter(x => section(x)[1] === lab).length}</span></div>` : "";
+    last = lab;
+    return `${head}<div class="row ${n === state.sel ? "sel" : ""} ${p >= 75 ? "p-hot" : ""} ${state.picked.has(i.id) ? "picked" : ""}" data-n="${n}" data-id="${esc(i.id)}">
+      <span class="pick" data-pick="${n}" title="Select">${icon("check")}</span>
+      <div class="tline">${state.type === "all" ? catDot(i) : ""}<div class="title">${esc(plain(i.title))}</div>${unread(i) ? '<span class="unread" title="New reply"></span>' : ""}${aging(i) ? '<span class="aging" title="Over 12 hours"></span>' : ""}
+        ${["progress"].includes(state.view) || (state.view === "waiting" && i.status === "snoozed") || (state.view === "done" && i.status !== "done") ? statusTag(i) : ""}${state.view !== "done" ? dueTag(i.due) + staleTag(i) : ""}</div>
+      ${rowNext(i) && !sameText(rowNext(i), i.title) ? `<div class="next">${rowNext(i)}</div>` : ""}
+      ${rowActs(i, n)}
+    </div>`;
+  }).join("");
+}
+/* Row actions on hover (Nov 29, after Jace): the common moves without opening the item. One-press "Mark done" only for
+   the owner's own step with nothing to send; anything that sends stays behind the reading pane's primary button. */
+function rowActs(i, n) {
+  const cs = curStep(i), b = (a, ic, t, cls = "") => `<button class="${cls}" data-ract="${a}" data-n="${n}" title="${t}">${icon(ic)}</button>`;
+  if (state.view === "done") return `<div class="racts">${b("reopen", "undo", "Reopen")}</div>`;
+  const doable = cs && isOwner(cs.owner) && (cs.execute?.kind || "none") === "none" && (cs.status || "todo") === "todo" && !revising(cs);
+  return `<div class="racts">${doable ? b("do_step", "check", "Mark done") : ""}${i.status !== "snoozed" ? b("snooze", "clock", "Snooze") : ""}${b("dismiss", "ban", "Dismiss", "bad")}</div>`;
+}
+function bulkBar() {
+  const n = state.picked.size; if (!n || state.view === "done") return "";
+  return `<div class="bulk"><span class="n">${n} selected</span>
+    <button class="btn ghost sm" data-bulk="snooze">${icon("clock")}Snooze</button>
+    <button class="btn ghost sm" data-bulk="done_elsewhere">${icon("check")}Done</button>
+    <button class="btn ghost sm" data-bulk="dismiss">${icon("ban")}Dismiss</button>
+    <button class="iconbtn" data-bulk="clear" title="Clear selection">${icon("x")}</button></div>`;
+}
+function togglePick(n, range) {
+  const items = visible(), it = items[n]; if (!it) return;
+  if (range && state.pickAnchor !== null) {
+    const a = Math.min(state.pickAnchor, n), z = Math.max(state.pickAnchor, n);
+    items.slice(a, z + 1).forEach(x => state.picked.add(x.id));
+  } else {
+    if (!state.picked.size && n !== state.sel && items[state.sel]) state.picked.add(items[state.sel].id);  // the open item joins the first pick
+    state.picked.has(it.id) ? state.picked.delete(it.id) : state.picked.add(it.id);
+    state.pickAnchor = n;
+  }
+  renderList();
+}
+function clearPicks() { if (!state.picked.size) return false; state.picked.clear(); state.pickAnchor = null; renderList(); return true; }
+async function bulkAct(action) {
+  const its = visible().filter(i => state.picked.has(i.id)); if (!its.length) return;
+  const k = its.length;
+  let note = "", extra = {}, label = "";
+  const many = k > 1 ? ` ${k}` : "";
+  if (action === "snooze") { const sn = await pickSnooze(); if (!sn) return; extra.snooze_until = sn.iso; label = `Snoozed${many} until ${sn.label}`; }
+  if (action === "done_elsewhere") { note = await ask({ title: k > 1 ? `Close ${k} items?` : "Where was this handled?", sub: "Closes every open step.", placeholder: "Where (optional)", skip: "Mark done" }); if (note === null) return; label = k > 1 ? `${k} marked done elsewhere` : "Marked done elsewhere"; }
+  if (action === "dismiss") { note = await ask({ title: k > 1 ? `Dismiss ${k} items?` : "Dismiss this item?", placeholder: "Reason (optional)" }); if (note === null) return; label = `Dismissed${many}`; }
+  state.picked.clear(); state.pickAnchor = null;
+  return commitMany(its.map(i => [i, { action, note, ...extra }]), icon("check") + esc(label));
 }
 
 function currentCard(i, s, why) {
@@ -1123,7 +1267,7 @@ function srcNames(ev) {
 const PRIO = p => p >= 85 ? "Urgent" : p >= 70 ? "High" : p >= 50 ? "Medium" : "Low";
 function renderDetail() {
   const i = current();
-  if (!i) { $("detail").innerHTML = ""; return; }  // the list column shows the empty state; saying it twice is noise
+  if (!i) { $("detail").innerHTML = state.loaded ? clearPane() : ""; return; }  // the empty state lives here, where the eye goes (Nov 29); the list stays blank
   const ss = steps(i), cs = curStep(i), full = state.expanded;
   const rec = ((full ? i.recommendation : (i.recommendation_short || firstSentence(i.recommendation))) || "").replace(/\s*\((?:step )?s\d+\)/g, "");  // step ids never reach the owner (S11)
   const why = rec || "";
@@ -1282,7 +1426,7 @@ setInterval(() => { const t = state.talk; if (state.chat && state.mode === "talk
 
 /* ---------- menus and palette ---------- */
 const STEP_MENU = [["revise_step", "pen", "Revise draft", "v"], ["skip_step", "skip", "Skip this step", "z"]];  // Done elsewhere and Agent live on the toolbar (UX review, Nov 20)
-const ITEM_MENU = [["done_elsewhere", "out", "Whole item done elsewhere", "⇧X"], ["waiting", "hourglass", "Waiting on someone", "w"], ["snooze", "clock", "Snooze to 8 AM", "s"], ["delegate", "user", "Delegate", "d"], ["reopen", "undo", "Reopen", "u"], ["-"], ["dismiss", "ban", "Dismiss", "r", "bad"]];
+const ITEM_MENU = [["done_elsewhere", "out", "Whole item done elsewhere", "⇧X"], ["waiting", "hourglass", "Waiting on someone", "w"], ["snooze", "clock", "Snooze…", "s"], ["delegate", "user", "Delegate", "d"], ["reopen", "undo", "Reopen", "u"], ["-"], ["dismiss", "ban", "Dismiss", "r", "bad"]];
 // Category filter for the list (the ⋯ next to its title): each category in view with its count; the current one checked.
 function filterMenu() {
   const n = t => state.items.filter(i => inView(i) && (t === "all" || category(i) === t)).length;
@@ -1310,7 +1454,7 @@ function commands() {
     c.push(["Item", "layers", state.expanded ? "Hide details" : "Show details", "m", toggleExpand]);
   }
   VIEWS.forEach(([k, l, ic], n) => c.push(["Go to", ic, l, String(n + 1), () => setView(k)]));
-  c.push(["App", "plus", "New to-do", "N", openTodo], ["App", "play", "Run leads now", "g", runLeads], ["App", "sun", "Toggle light or dark", "\\", toggleTheme]);
+  c.push(["App", "layers", "Keyboard shortcuts", "?", openKeys], ["App", "plus", "New to-do", "N", openTodo], ["App", "play", "Run leads now", "g", runLeads], ["App", "sun", "Toggle light or dark", "\\", toggleTheme]);
   state.items.filter(x => x.status !== "stale").forEach(x => c.push(["Items", "file", x.title, "", () => jumpTo(x)]));
   return c;
 }
@@ -1433,6 +1577,139 @@ async function commit(i, body, msg) {
     render();
   } });
 }
+/* The same for several items at once (Nov 29, picked rows): one prediction each, one toast, one Undo for all of them,
+   one timer. Each still posts on its own, so a failure puts back only that item. */
+async function commitMany(pairs, msg) {
+  if (pairs.length === 1) return commit(pairs[0][0], pairs[0][1], msg);
+  for (const [i] of pairs) { const before = state.pending[i.id]; if (before) await before.send(); }
+  const ps = pairs.map(([i, body]) => { const cur = state.items.find(x => x.id === i.id) || i; return { orig: cur, shown: predict(cur, body.action, body.step_id), body }; });
+  const going = ps.filter(p => (VIEW_OF[p.shown.status] || "queue") !== (VIEW_OF[p.orig.status] || "queue"))
+    .map(p => document.querySelector(`.row[data-id="${CSS.escape(p.orig.id)}"]`)).filter(Boolean);
+  if (going.length) { going.forEach(el => el.classList.add("leaving")); await new Promise(r => setTimeout(r, 200)); }
+  ps.forEach(p => { state.pending[p.orig.id] = p; });
+  state.items = state.items.map(x => ps.find(p => p.orig.id === x.id)?.shown || x);
+  state.sel = Math.min(state.sel, Math.max(0, visible().length - 1));
+  render();
+  ps.forEach(p => {
+    p.send = async () => {
+      if (state.pending[p.orig.id] !== p) return;
+      delete state.pending[p.orig.id];
+      if (!(await post(p.orig, p.body))) { state.items = state.items.map(x => x.id === p.orig.id ? p.orig : x); render(); }
+    };
+  });
+  const timer = setTimeout(async () => { for (const p of ps) await p.send(); await load(true); loadMeta(); }, UNDO_MS);
+  ps.forEach(p => { p.timer = timer; });
+  toast(msg, false, { label: "Undo", ms: UNDO_MS, fn: () => {
+    const back = ps.filter(p => state.pending[p.orig.id] === p);
+    if (!back.length) return toast("Already sent", true);
+    clearTimeout(timer);
+    back.forEach(p => { delete state.pending[p.orig.id]; });
+    state.items = state.items.map(x => back.find(p => p.orig.id === x.id)?.orig || x);
+    render();
+  } });
+}
+
+/* ---------- snooze picker (Nov 29, after Jace and Missive) ----------
+   Presets plus typed times: "in 3h", "tomorrow 9am", "fri 4pm", "next week", "dec 5", "4pm". Times are ET wall clock and
+   go to the server without a zone, which reads them as ET (server.parse). */
+const WD = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+const MON = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+function atTime(d, h, m = 0) { const x = new Date(d); x.setHours(h, m, 0, 0); return x; }
+function parseClock(s) {
+  const m = s.match(/(?:^|\s|at\s*)(\d{1,2})(?::(\d{2}))?\s*(am|pm|a|p)?\b/); if (!m) return null;
+  let h = +m[1]; const min = +(m[2] || 0), ap = m[3];
+  if (h > 23 || min > 59) return null;
+  if (ap?.startsWith("p") && h < 12) h += 12; if (ap?.startsWith("a") && h === 12) h = 0;
+  if (!ap && h >= 1 && h <= 7) h += 12;   // "at 4" means the afternoon
+  return [h, min];
+}
+function parseWhen(raw) {
+  const s = raw.trim().toLowerCase().replace(/\s+/g, " "); if (!s) return null;
+  const now = etNow(); let d = null;
+  const rel = s.match(/^in (\d+)\s*(m|min|mins|minutes?|h|hr|hrs|hours?|d|days?|w|wks?|weeks?)$/);
+  if (rel) { const n = +rel[1], u = rel[2][0], ms = { m: 6e4, h: 36e5, d: 864e5, w: 6048e5 }[u]; d = new Date(now.getTime() + n * ms); if (u === "d" || u === "w") d = atTime(d, 8); else d.setSeconds(0, 0); return d > now ? d : null; }
+  const clock = parseClock(s.replace(/\b\d{1,2}\/\d{1,2}\b/, "").replace(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d{1,2}\b/, ""));
+  const [h, m] = clock || [8, 0];
+  if (/\btonight\b/.test(s)) d = atTime(now, clock ? h : 20, clock ? m : 0);
+  else if (/\btomorrow\b|\btmr?w?\b/.test(s)) { d = new Date(now); d.setDate(d.getDate() + 1); d = atTime(d, h, m); }
+  else if (/\bnext week\b/.test(s)) { d = new Date(now); d.setDate(d.getDate() + ((8 - d.getDay()) % 7 || 7)); d = atTime(d, h, m); }
+  else if (/\btoday\b/.test(s)) d = atTime(now, h, m);
+  else if (WD.some(w => new RegExp(`\\b${w}`).test(s))) {
+    const w = WD.findIndex(x => new RegExp(`\\b${x}`).test(s)); d = new Date(now); d.setDate(d.getDate() + ((w - d.getDay() + 7) % 7 || 7)); d = atTime(d, h, m);
+  } else if (/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* (\d{1,2})\b/.test(s) || /\b(\d{1,2})\/(\d{1,2})\b/.test(s)) {
+    const a = s.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* (\d{1,2})\b/), b = s.match(/\b(\d{1,2})\/(\d{1,2})\b/);
+    const mo = a ? MON.indexOf(a[1]) : +b[1] - 1, day = a ? +a[2] : +b[2];
+    if (mo < 0 || mo > 11 || day < 1 || day > 31) return null;
+    d = atTime(new Date(now.getFullYear(), mo, day), h, m); if (d <= now) d.setFullYear(d.getFullYear() + 1);
+  } else if (clock) { d = atTime(now, h, m); if (d <= now) d.setDate(d.getDate() + 1); }
+  return d && d > now ? d : null;
+}
+function whenLabel(d) {
+  const now = etNow(), day = Math.round((atTime(d, 0) - atTime(now, 0)) / 864e5);
+  const t = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  return day === 0 ? `Today ${t}` : day === 1 ? `Tomorrow ${t}` : day < 7 ? `${d.toLocaleDateString("en-US", { weekday: "short" })} ${t}` : `${d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}, ${t}`;
+}
+const wallIso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}T${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:00`;
+function snoozePresets() {
+  const now = etNow(), out = [];
+  const later = new Date(now.getTime() + 3 * 36e5); later.setMinutes(0, 0, 0);
+  if (later.getHours() < 21 && later.getDate() === now.getDate()) out.push(["Later today", later]);
+  const tom = new Date(now); tom.setDate(tom.getDate() + 1); out.push(["Tomorrow", atTime(tom, 8)]);
+  if (now.getDay() >= 1 && now.getDay() <= 3) { const fri = new Date(now); fri.setDate(fri.getDate() + (5 - now.getDay())); out.push(["Friday", atTime(fri, 8)]); }
+  const mon = new Date(now); mon.setDate(mon.getDate() + ((8 - mon.getDay()) % 7 || 7)); out.push(["Next week", atTime(mon, 8)]);
+  return out.filter(([, w], n) => !out.slice(0, n).some(([, x]) => +x === +w));   // on Sunday "Next week" is tomorrow: show it once
+}
+let snzRows = [], snzSel = 0;
+function pickSnooze() {
+  return new Promise(resolve => {
+    const o = $("snz"), inp = $("snz-in");
+    const paint = () => {
+      const typed = inp.value.trim(), d = typed && parseWhen(typed);
+      snzRows = [...(d ? [[typed, d]] : []), ...snoozePresets().filter(([l, w]) => (!typed || l.toLowerCase().startsWith(typed.toLowerCase())) && !(d && +w === +d))];
+      snzSel = Math.min(snzSel, Math.max(0, snzRows.length - 1));
+      $("snz-list").innerHTML = snzRows.length ? snzRows.map(([l, w], n) => `<button class="mi ${n === snzSel ? "on" : ""}" data-snz="${n}">${icon("clock")}<span class="lbl">${esc(l)}</span><span class="when">${esc(whenLabel(w))}</span></button>`).join("")
+        : `<div class="none">No time found</div>`;
+    };
+    const done = v => { o.classList.remove("show"); inp.blur(); inp.oninput = inp.onkeydown = o.onclick = null; resolve(v); };
+    const pickN = n => { const r = snzRows[n]; if (r) done({ iso: wallIso(r[1]), label: whenLabel(r[1]) }); };
+    inp.value = ""; snzSel = 0; paint(); o.classList.add("show"); inp.focus();
+    inp.oninput = () => { snzSel = 0; paint(); };
+    inp.onkeydown = e => {
+      if (e.key === "ArrowDown") { snzSel = Math.min(snzRows.length - 1, snzSel + 1); paint(); e.preventDefault(); }
+      else if (e.key === "ArrowUp") { snzSel = Math.max(0, snzSel - 1); paint(); e.preventDefault(); }
+      else if (e.key === "Enter") { e.preventDefault(); pickN(snzSel); }
+      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(null); }
+      e.stopPropagation();
+    };
+    o.onclick = e => { const b = e.target.closest("[data-snz]"); if (b) return pickN(+b.dataset.snz); if (e.target === o) done(null); };
+  });
+}
+
+/* ---------- keyboard shortcuts sheet (Nov 29, after Linear): ? opens it; / and ⌘K stay the command palette ---------- */
+const SHORTCUTS = [
+  ["Move", [["j ↓", "Next item"], ["k ↑", "Previous item"], ["⇧J ⇧K", "Select while moving"], ["space", "Select item"], ["esc", "Clear selection"]]],
+  ["Step", [["a", "Do the step"], ["v", "Revise draft"], ["e", "Edit draft"], ["h", "Talk to the agent"], ["x", "Step done elsewhere"], ["z", "Skip step"], ["t", "Take it back"], ["n", "Nudge"]]],
+  ["Item", [["⇧X", "Done elsewhere"], ["w", "Waiting on someone"], ["s", "Snooze"], ["d", "Delegate"], ["r", "Dismiss"], ["u", "Reopen"], ["c", "Ask about it"], ["i", "Note for the lead"], ["m", "Show details"]]],
+  ["Go to", VIEWS_ALL.slice(0, 8).map(([, l], n) => [String(n + 1), l])],
+  ["App", [["⌘K /", "Command palette"], ["N", "New to-do"], ["g", "Run leads now"], ["\\", "Light or dark"], ["?", "This list"]]],
+];
+function openKeys() {
+  closeMenu(); closePalette();
+  const o = $("keys"), inp = $("keys-in");
+  const paint = () => {
+    const q = inp.value.trim().toLowerCase();
+    $("keys-list").innerHTML = SHORTCUTS.map(([g, rows]) => {
+      const hit = rows.filter(([k, l]) => !q || l.toLowerCase().includes(q) || g.toLowerCase().includes(q));
+      return hit.length ? `<div class="kgrp">${g}</div>${hit.map(([k, l]) => `<div class="krow"><span>${esc(l)}</span><span>${k.split(" ").map(x => `<kbd>${esc(x)}</kbd>`).join("")}</span></div>`).join("")}` : "";
+    }).join("") || `<div class="kgrp">No matches</div>`;
+  };
+  inp.value = ""; paint(); o.classList.add("show"); inp.focus();
+  inp.oninput = paint;
+  const close = () => { o.classList.remove("show"); inp.blur(); inp.oninput = inp.onkeydown = o.onclick = null; };
+  inp.onkeydown = e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } };
+  o.onclick = e => { if (e.target === o || e.target.closest("[data-keys-close]")) close(); };
+}
+
 addEventListener("pagehide", () => {   // the tab closed inside the undo window: send what was decided
   for (const [id, p] of Object.entries(state.pending)) {
     clearTimeout(p.timer);
@@ -1499,11 +1776,13 @@ async function itemAct(action, extra = {}) {
     if (action === "waiting") { note = await ask({ title: `Waiting on ${who} for what?`, placeholder: "What for", multiline: false }); if (note === null) return; }
   }
   if (action === "dismiss") { note = await ask({ title: "Dismiss this item?", placeholder: "Reason (optional)" }); if (note === null) return; }
-  const label = icon("check") + ({ done_elsewhere: "Marked done elsewhere", waiting: `Waiting on ${who}`, snooze: "Snoozed to 8 AM", delegate: `Delegated to ${who}`, dismiss: "Dismissed" }[action] || "");
+  let until = "";
+  if (action === "snooze") { const sn = await pickSnooze(); if (!sn) return; extra = { ...extra, snooze_until: sn.iso }; until = sn.label; }
+  const label = icon("check") + ({ done_elsewhere: "Marked done elsewhere", waiting: `Waiting on ${who}`, snooze: `Snoozed until ${until}`, delegate: `Delegated to ${who}`, dismiss: "Dismissed" }[action] || "");
   if (["done_elsewhere", "waiting", "snooze", "delegate", "dismiss"].includes(action)) return commit(i, { action, note, who, ...extra }, label);
   if (!(await post(i, { action, note, who, ...extra }))) return;
   if (action === "note") { await load(); return toast(icon("check") + (extra.redraft ? "Saved; lead redrafting" : "Saved for the lead")); }
-  afterAct(i, icon("check") + ({ done_elsewhere: "Marked done elsewhere", waiting: `Waiting on ${who}`, snooze: "Snoozed to 8 AM", delegate: `Delegated to ${who}`, dismiss: "Dismissed", reopen: "Reopened" }[action] || ""));
+  afterAct(i, icon("check") + ({ done_elsewhere: "Marked done elsewhere", waiting: `Waiting on ${who}`, snooze: `Snoozed until ${until}`, delegate: `Delegated to ${who}`, dismiss: "Dismissed", reopen: "Reopened" }[action] || ""));
 }
 async function submitCompose(redraft = false) {
   const i = state.mode === "talk" ? talkItem() : current(), box = $("compose"); if (!i || !box) return; const text = box.value.trim(); if (!text) return;
@@ -1859,8 +2138,20 @@ function archLive(q) {
   const pr = q.progress || { phase: "Starting", steps: [], count: 0 };
   const last = q.turns[q.turns.length - 1], dr = q.busy && last?.draft && !last.final;
   return (dr ? `<div class="card acard"><div class="chead"><span class="k">Draft</span><span class="tag warn">checking</span></div><div class="cbody"><div class="ans plain">${esc(last.draft)}</div></div></div>` : "")
-    + (q.busy ? `<div class="card"><div class="cbody"><div class="thinking"><span class="dots"><i></i><i></i><i></i></span>${esc(pr.phase)}${pr.count ? ` · ${pr.count} looks so far` : ""}</div>
-    ${pr.steps.length ? `<ul class="steps">${pr.steps.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}</div></div>` : "");
+    + (q.busy ? `<div class="card"><div class="cbody">${runHead(pr)}
+    ${pr.steps.length ? `<div class="runnow">${esc(pr.steps.at(-1))}</div>` : ""}
+    ${pr.steps.length > 1 ? `<ul class="steps">${pr.steps.slice(0, -1).map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}</div></div>` : "");
+}
+/* A run's three known phases (server.arch_progress: Searching, Writing the answer, Checking every claim), the current one
+   live, with elapsed time and how many sources it has opened (Nov 29, after Rox). No made-up percentages or time left. */
+const ARCH_PHASES = [["Search", /^Search/], ["Write", /^Writing/], ["Check", /^Checking/]];
+function runHead(pr) {
+  const at = Math.max(0, ARCH_PHASES.findIndex(([, re]) => re.test(pr.phase || "")));
+  const secs = pr.since ? Math.max(0, Math.round((Date.now() - Date.parse(pr.since)) / 1000)) : null;
+  const el = secs === null ? "" : secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m ${String(secs % 60).padStart(2, "0")}s`;
+  const phases = ARCH_PHASES.map(([l], n) => `<span class="ph ${n < at ? "done" : n === at ? "now" : ""}">${n < at ? icon("check") : '<span class="pip"></span>'}${l}</span>`).join('<span class="sep"></span>');
+  return `<div class="runhead">${phases}<span class="el">${[pr.count && `${pr.count} looks`, el].filter(Boolean).join(" · ")}</span></div>
+    <div class="runbar"><i style="width:${Math.round(((at + 0.5) / ARCH_PHASES.length) * 100)}%"></i></div>`;
 }
 async function renderArchQ() {
   const r = await fetch("/api/architect/" + state.arch.id);
@@ -2198,6 +2489,13 @@ document.addEventListener("click", e => {
   if (q("[data-palette]")) return openPalette();
   if (q("[data-theme-toggle]")) return toggleTheme();
   if ((el = q("[data-step-act]"))) return stepAct(el.dataset.stepAct);
+  if ((el = q("[data-bulk]"))) return el.dataset.bulk === "clear" ? clearPicks() : bulkAct(el.dataset.bulk);
+  if ((el = q("[data-pick]"))) return togglePick(+el.dataset.pick, e.shiftKey);
+  if ((el = q("[data-ract]"))) {   // a row's hover action: open that row, then act on it as if from the keyboard
+    state.sel = +el.dataset.n; const a = el.dataset.ract; render();
+    return a === "do_step" ? stepAct("do_step") : itemAct(a);
+  }
+  if ((el = q(".row[data-n]")) && (e.metaKey || e.ctrlKey || e.shiftKey)) { e.preventDefault(); return togglePick(+el.dataset.n, e.shiftKey); }
   if ((el = q("[data-n]"))) { state.sel = +el.dataset.n; renderList(); renderDetail(); return renderDrawer(); }
   if ((el = q("[data-view]"))) return setView(el.dataset.view);
   if ((el = q("[data-type]"))) { state.type = el.dataset.type; state.sel = 0; renderList(); renderDetail(); return renderDrawer(); }
@@ -2213,9 +2511,10 @@ $("pal-in").addEventListener("keydown", e => {
 });
 document.addEventListener("keydown", e => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); return $("pal").classList.contains("show") ? closePalette() : openPalette(); }
-  if ($("ask").classList.contains("show") || $("pal").classList.contains("show") || $("fbx").classList.contains("show")) return;
+  if (["ask", "pal", "fbx", "snz", "keys"].some(k => $(k).classList.contains("show"))) return;
   if (e.key === "Escape") {
     if ($("menu").classList.contains("show")) return closeMenu();
+    if (!isText() && LISTS.includes(state.view) && clearPicks()) return;
     if ($("report").classList.contains("show")) return $("report").classList.remove("show");
     if (state.chat) { document.activeElement?.blur(); return setChat(false); }
     // Escape goes back a screen (Solution Architect question, Learn topic). In a box with text, the first Escape only leaves the box.
@@ -2225,6 +2524,17 @@ document.addEventListener("keydown", e => {
   }
   if (document.activeElement?.id === "compose" && e.key === "Enter" && !e.shiftKey) { e.preventDefault(); return submitCompose(state.mode === "note" && e.metaKey); }
   if (isText() || e.metaKey || e.ctrlKey || e.altKey) return;
+  // Picked rows (Nov 29): s, ⇧X and r act on all of them; space picks the open row; ⇧J/⇧K pick while moving.
+  if (LISTS.includes(state.view)) {
+    const bulk = { s: "snooze", X: "done_elsewhere", r: "dismiss" }[e.key];
+    if (state.picked.size && bulk && state.view !== "done") { e.preventDefault(); return bulkAct(bulk); }
+    if (e.key === " ") { e.preventDefault(); return togglePick(state.sel); }
+    const ext = e.shiftKey && ["j", "k", "arrowdown", "arrowup"].includes(e.key.toLowerCase());
+    if (ext) {
+      e.preventDefault(); const it = current(); if (it) state.picked.add(it.id);
+      move(["j", "arrowdown"].includes(e.key.toLowerCase()) ? 1 : -1); const nx = current(); if (nx) state.picked.add(nx.id); return renderList();
+    }
+  }
   const s = current() && curStep(current());
   const map = {
     j: () => move(1), k: () => move(-1), ArrowDown: () => move(1), ArrowUp: () => move(-1),
@@ -2233,8 +2543,9 @@ document.addEventListener("keydown", e => {
     n: () => s && !isOwner(s.owner) && !isAgent(s.owner) && stepAct("nudge"),
     X: () => itemAct("done_elsewhere"), w: () => itemAct("waiting"), s: () => itemAct("snooze"), d: () => itemAct("delegate"), r: () => itemAct("dismiss"), u: () => itemAct("reopen"),
     c: () => state.chat && state.mode === "ask" ? setChat(false) : openChat("ask"), i: () => openChat("note"), e: () => $("draft")?.focus(), m: toggleExpand,
-    N: openTodo, g: runLeads, "\\": toggleTheme, "?": openPalette, "/": openPalette,
+    N: openTodo, g: runLeads, "\\": toggleTheme, "?": openKeys, "/": openPalette,
   };
+  if (e.key === "/" && e.shiftKey) { e.preventDefault(); return openKeys(); }   // some keyboards report ? as shift + /
   if (/^[1-8]$/.test(e.key)) { setView(VIEWS[+e.key - 1][0]); e.preventDefault(); return; }
   if (map[e.key]) { map[e.key](); e.preventDefault(); }
 });
