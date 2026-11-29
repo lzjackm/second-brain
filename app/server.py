@@ -610,7 +610,8 @@ def act(item_id, body):
                                "status": "todo", "added_by": OWNER, "added_at": ts})
         elif action == "snooze":
             item["status"] = "snoozed"
-            item["snooze_until"] = body.get("snooze_until") or next_morning()
+            until = parse(body.get("snooze_until") or "")   # the picker sends ET wall time; anything unreadable or past means 8 AM tomorrow
+            item["snooze_until"] = until.isoformat(timespec="seconds") if until and until > datetime.now(ET) else next_morning()
         elif action == "delegate":
             who = (body.get("who") or "").strip()
             if not who:
@@ -1194,7 +1195,7 @@ def arch_progress(qid, since):
                 arg = inp.get("pattern") or inp.get("query") or inp.get("file_path") or inp.get("url") or inp.get("command") or inp.get("path") or ""
                 arg = str(arg).replace(str(ROOT / "state" / "snapshots" / "sa") + "/", "").replace(str(Path.home()), "~")
                 steps.append(f"{ARCH_TOOL_LABEL.get(tool, tool)}: {arg[:90]}")
-    return {"phase": phase, "steps": steps[-8:], "count": len(steps)}
+    return {"phase": phase, "steps": steps[-8:], "count": len(steps), "since": since}
 
 
 def arch_get(qid):
