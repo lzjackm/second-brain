@@ -21,7 +21,7 @@ trap 'rm -rf "$RLOCK"' EXIT
 READ=(
   "Read" "Glob" "Grep" "WebSearch" "WebFetch"
   "Bash(gh pr list:*)" "Bash(gh pr view:*)" "Bash(gh issue list:*)" "Bash(gh issue view:*)" "Bash(gh search:*)"
-  "Bash(ls:*)" "Bash(jq:*)"
+  "Bash(ls:*)" "Bash(jq:*)" "Bash(bin/live_read.sh:*)" "Bash($ROOT/bin/live_read.sh:*)"
   ${(f)"$(/opt/homebrew/bin/python3 -I "$ROOT/bin/connectors.py" tools)"}
 )
 DENY=("Edit" "Write" "NotebookEdit" "Bash(gh pr create:*)" "Bash(gh pr comment:*)" "Bash(gh pr merge:*)" "Bash(gh issue create:*)" "Bash(gh issue comment:*)" "Agent")
@@ -83,6 +83,15 @@ if [[ -n "$ALOG" ]]; then
     "$ROOT/bin/_claude.sh" "architect-verify-$ID" "$V" --add-dir "${DIRS[@]}" --allowedTools "${READ[@]}" --disallowedTools "${DENY[@]}" || true
     VLOG=$(ls -t "$ROOT"/logs/architect-verify-$ID-*.log 2>/dev/null | head -1 || true)
     (( $(stat -f %m "$VLOG" 2>/dev/null || echo 0) >= S2 )) || VLOG=""
+    # No checked result (timed out, stalled, crashed): check again once before the answer is published unchecked
+    # (Dec 1: a verify run died in a lid-close sleep and every sentence showed "Not checked against a source").
+    if ! $PY -I "$ROOT/bin/architect.py" has-result "$VLOG"; then
+      echo "architect $ID: source check returned nothing, running it again" >&2
+      S2=$(date +%s)
+      "$ROOT/bin/_claude.sh" "architect-verify-$ID" "$V" --add-dir "${DIRS[@]}" --allowedTools "${READ[@]}" --disallowedTools "${DENY[@]}" || true
+      VLOG=$(ls -t "$ROOT"/logs/architect-verify-$ID-*.log 2>/dev/null | head -1 || true)
+      (( $(stat -f %m "$VLOG" 2>/dev/null || echo 0) >= S2 )) || VLOG=""
+    fi
   fi
 fi
 OUT=$($PY -I "$ROOT/bin/architect.py" apply "$ID" "$ALOG" "$VLOG")

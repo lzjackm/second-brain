@@ -33,9 +33,27 @@ STATE = ROOT / "state"
 INDEX = Path(__file__).resolve().parent / "index.html"
 ET = ZoneInfo("America/New_York")
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else int((json.loads((ROOT / "config" / "brain.json").read_text()) if (ROOT / "config" / "brain.json").exists() else {}).get("port") or 7878)   # main() may move it
-# A fresh secret per launch, embedded in the page: every /api call must carry it, so other sites and other local
-# pages cannot drive the app even when the browser sends the request.
-TOKEN = secrets.token_urlsafe(32)
+# A secret embedded in the page: every /api call must carry it, so other sites and other local pages cannot drive the
+# app even when the browser sends the request. Kept in a private file (0600) so it survives restarts: a new one per
+# launch made every open tab fail with "forbidden" after a restart (Dec 1, a Solution Architect modify).
+def _token():
+    d = Path(os.path.expanduser("~/Library/Application Support")) / ROOT.name
+    f = d / "app-token"
+    try:
+        t = f.read_text().strip()
+        if len(t) >= 32:
+            return t
+    except OSError:
+        pass
+    d.mkdir(parents=True, exist_ok=True)
+    t = secrets.token_urlsafe(32)
+    fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        fh.write(t)
+    return t
+
+
+TOKEN = _token()
 ORIGINS = {f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"}
 MAX_BODY = 1_000_000
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,159}$")   # item, step and area ids: they become file and folder names
@@ -56,6 +74,7 @@ import press  # noqa: E402
 import reply_gate  # noqa: E402  (the owner's presses: the only thing that lets the executor act)
 import self_task_gate  # noqa: E402  (Claude's own checks never reach the owner)
 import step_order  # noqa: E402
+import waiting_gate  # noqa: E402
 import draft_gate  # noqa: E402  (a high-stakes draft shows what it read and the owner's position per point)
 import connectors  # noqa: E402  (config/connectors.json: what runs may read)  (Talk: the owner and a step's research agent)
 
@@ -83,6 +102,21 @@ def lock_live(name):
         return True
     except (OSError, ValueError):
         return False
+
+
+_MODS = {}
+
+
+def fresh(name):
+    """A bin/ module, reloaded when its file changed since it was loaded (Dec 1: a counts fix didn't show because the
+    running app still had the old architect.py in memory). Modules that hold state keep their plain import."""
+    import importlib
+    mod = importlib.import_module(name)
+    m = Path(mod.__file__).stat().st_mtime
+    if _MODS.get(name, m) != m:
+        mod = importlib.reload(mod)
+    _MODS[name] = m
+    return mod
 
 
 def write_json(path, data):
@@ -244,6 +278,7 @@ def executor_watch():
             reply_gate.sweep()        # retire replies that stopped being the owner's (bin/reply_gate.py)
             self_task_gate.sweep()    # Claude's own checks go to the fix queue (bin/self_task_gate.py)
             step_order.sweep()        # a step that waits on a later one never comes first (bin/step_order.py)
+            waiting_gate.sweep()      # Waiting holds only what the owner waits on (bin/waiting_gate.py)
             for a in draft_gate.sweep():   # high-stakes drafts show their thinking first (bin/draft_gate.py)
                 if a and not lock_live(f"revise-{a}"):
                     spawn("revise.sh", a)
@@ -1209,8 +1244,7 @@ def arch_get(qid):
         t.pop("pending", None)
         t["error"] = t.get("error") or "The run stopped without an answer. Ask again to retry."
         write_json(path, {k: v for k, v in q.items() if k != "busy"})
-    import architect  # noqa: E402  (bin/)
-    import checks  # noqa: E402
+    architect, checks = fresh("architect"), fresh("checks")
     for turn in q["turns"]:   # recomputed on read, so older answers follow the current rules (badge, marks, counts)
         f = turn.get("final")
         if f and f.get("kind") != "message":

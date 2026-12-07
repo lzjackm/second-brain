@@ -134,7 +134,14 @@ caffeinate -i -w $CPID &
 # Wall-clock deadline, checked every 30s: a plain `sleep N` pauses while the Mac sleeps, so it never fired on runs that started in a dark wake.
 DEADLINE=$(( $(date +%s) + LIMIT * 60 ))
 STALL=${JB_STALL_MIN:-8}
+LAST=$(date +%s)
 ( while kill -0 $CPID 2>/dev/null; do
+    # Time the Mac spent asleep doesn't count (Dec 1: the lid closed 30 s into a verify run; on wake 30 min later the
+    # deadline had passed and the run was killed as "timed out"). A gap far beyond the 30 s tick is sleep: push the
+    # deadline out by it and restart the stall clock, so a network call that died in the sleep is caught as a stall
+    # and retried once.
+    NOW=$(date +%s); GAP=$(( NOW - LAST - 30 )); LAST=$NOW
+    if (( GAP > 90 )); then DEADLINE=$(( DEADLINE + GAP )); touch "$LOG.trace.jsonl"; echo "slept ${GAP}s: deadline extended" >> "$LOG.err"; fi
     if (( $(date +%s) >= DEADLINE )); then echo "timed out after ${LIMIT} min" >> "$LOG.err"; kill $CPID; sleep 5; kill -9 $CPID 2>/dev/null; break; fi
     # A hung model call writes nothing: no trace event for STALL minutes means it won't recover (Nov 20: a verify run
     # sat silent for 25 minutes until the deadline). Kill it and let it retry once below.

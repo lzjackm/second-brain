@@ -27,8 +27,18 @@ Checks
 - K18 brief (block): a high-stakes owner send that still fails bin/draft_gate.py after its automatic revision: what it
   read doesn't cover its class or the knowledge file's sources, chats weren't read back 7 days, or points lack the
   owner's sourced position without being left as [your call].
-- K19 skipped_snapshot (warn): basis.not_read names a source or attachment that state/snapshots/drive/ already holds
+- K19 skipped_snapshot (warn): basis.not_read names a source or attachment that state/snapshots/drive/ already holds, or
+  (skipped_local) the repo's process files, a PR's files, or product code/ADRs/specs/docs held in state/snapshots/sa/
+- K20 hands_off (warn): an owner send step's draft mainly tags someone else to act (<@U...> can you ...): it may be theirs to answer
   (bin/source_snapshot.py): the run had it on disk and didn't read it.
+- K21 echoed_figure (warn): a figure in a send draft that only the asker gave (it's in ask.said, in no brief point the
+  owner holds). Dec 1: the draft confirmed the asker's own figure.
+- K22 owning_doc_unread (warn): a send draft states a time or date while basis.not_read names the doc that owns it (a
+  checklist, calendar, plan, schedule). Dec 2: a partner's launch time "corrected" from an unread checklist.
+- K23 telegram_ask (warn): a step asks the owner to export Telegram, or lists Telegram under basis.not_read (P49).
+- K24 copied_content (block): a send that forwards or relays content from another channel shows only a link instead of
+  the copied text, or puts a private link (staging site, internal doc) in front of an external audience (G15). Dec 1:
+  an announcement went into a partner thread unchecked.
 - K17 adopts_recommendations (block): a draft giving direction point by point on someone else's list (a redline, legal
   or review comments) that didn't read the document under review, didn't read any chat with the people involved, or
   decides points its basis only assumes without leaving them as "[your call: ...]". Nov 25: a 16-point vendor contract reply took
@@ -190,6 +200,12 @@ def run(item):
         held = skipped_snapshot(s)
         if held:
             fail("K19", "warn", "Says it didn't read " + held + ", which was already read ahead (state/snapshots/drive/)", s)
+        else:
+            held = skipped_local(item, s)
+            if held:
+                fail("K19", "warn", "Says it didn't read " + held, s)
+    if cur and is_owner(cur.get("owner")) and HANDOFF.search(cur.get("draft") or "") and not cur.get("owner_edited"):
+        fail("K20", "warn", "The draft mostly asks someone else to act; check this is yours to send", cur)
     if cur and draft_gate.gated(item) is cur and draft_gate.problems(item, cur):
         fail("K18", "block", "Not thought through yet: " + "; ".join(draft_gate.problems(item, cur))[:240], cur)
     if cur and is_owner(cur.get("owner")) and (cur.get("execute") or {}).get("kind") in SEND_KINDS and adopts_recommendations(item, cur):
@@ -212,6 +228,26 @@ def run(item):
             fail("K15", "warn", f"States as settled what isn't confirmed: {str(doubts[0])[:100]}", s)
         if draft and STATUS_MET.search(draft) and superseded(s):
             fail("K16", "warn", "Relays a status a later message in the same thread reversed: " + superseded(s)[:100], s)
+    for s in pend:
+        if not is_owner(s.get("owner")):
+            continue
+        basis = s.get("basis") if isinstance(s.get("basis"), dict) else {}
+        unread = [str(x) for x in basis.get("not_read") or []]
+        text = " ".join(str(s.get(k) or "") for k in ("text", "draft"))
+        if not str(item.get("id", "")).startswith("distill-") and (TELEGRAM_ASK.search(text) or any("telegram" in u.lower() for u in unread)):
+            fail("K23", "warn", "Asks for a Telegram export or lists Telegram as not read; say what to check instead (P49)", s)
+        if (s.get("execute") or {}).get("kind") not in SEND_KINDS or s.get("owner_edited"):
+            continue
+        draft = s.get("draft") or ""
+        echoed = echoed_figures(item, s)
+        if echoed:
+            fail("K21", "warn", "Gives back the asker's own figure as if confirmed: " + ", ".join(echoed[:3]), s)
+        owning = [u for u in unread if OWNING_DOC.search(u)]
+        if owning and WHEN.search(draft):
+            fail("K22", "warn", f"States a time or date but didn't read {owning[0]}, which owns it", s)
+        copied = copied_content(s)
+        if copied:
+            fail("K24", "block", copied + " (G15)", s)
     ev = [e for e in (item.get("evidence") or []) + [e for s in steps for e in s.get("evidence") or []] if e]
     if not ev and item.get("status") in ("open", "waiting"):
         fail("K5", "warn", "No source recorded")
@@ -224,9 +260,41 @@ CHAT = re.compile(r"slack|\bdm\b|#\w|telegram|channel|call notes|meeting notes",
 UNDER_REVIEW = re.compile(r"redline|docx|\bdraft\b|agreement|contract|mark-?up", re.I)
 
 
+def norm_figure(x):
+    return re.sub(r"[\s,$]", "", x.lower())
+
+
+def echoed_figures(item, step):
+    """K21: figures in the draft that appear in the ask but in no brief point's owner position."""
+    asks = [step.get("ask")] + [s.get("ask") for s in item.get("steps") or []]
+    ask = next((a for a in asks if isinstance(a, dict)), {})
+    said = {norm_figure(m.group(0)) for m in FIGURE.finditer(str(ask.get("said") or ""))}
+    if not said:
+        return []
+    brief = step.get("brief") if isinstance(step.get("brief"), dict) else {}
+    held = " ".join(str(p.get("position") or "") for p in brief.get("points") or [] if isinstance(p, dict))
+    held = {norm_figure(m.group(0)) for m in FIGURE.finditer(held)}
+    return [m.group(0) for m in FIGURE.finditer(step.get("draft") or "") if norm_figure(m.group(0)) in said - held]
+
+
+def copied_content(step):
+    """K24: a forward that is only a link, or a private link going outside."""
+    draft = step.get("draft") or ""
+    ex = step.get("execute") or {}
+    target = str(ex.get("target") or "")
+    links = PERMALINK.findall(draft)
+    rest = PERMALINK.sub("", draft)
+    if links and any(c not in target for c in links) and len(rest.split()) < 25:
+        return "Forwards another channel's message as a link; show the copied text in full in the draft"
+    if ex.get("audience") == "external" and PRIVATE_LINK.search(draft):
+        return "Puts a private link in front of an outside audience: " + PRIVATE_LINK.search(draft).group(0)
+    return ""
+
+
 def skipped_snapshot(step, names=None):
     """A source in basis.not_read that the read-ahead snapshot holds (K19), or None."""
-    missed = " | ".join(map(str, (step.get("basis") or {}).get("not_read") or [])).lower()
+    basis = step.get("basis") if isinstance(step.get("basis"), dict) else {}   # old items carry a string basis
+    missed = " | ".join(map(str, basis.get("not_read") or [])).lower()
     if not missed:
         return None
     if names is None:
@@ -240,12 +308,44 @@ def skipped_snapshot(step, names=None):
     return None
 
 
+FIGURE = re.compile(r"\$?\d[\d,]*(?:\.\d+)?\s*(?:k|m|bn|%|bps)\b|\$\d[\d,]*(?:\.\d+)?|\b\d{1,3}(?:,\d{3})+\b|\b\d{3,}\b", re.I)   # K21
+OWNING_DOC = re.compile(r"checklist|calendar|\bplan\b|schedule|timeline|go/no-go|runbook", re.I)   # K22
+WHEN = re.compile(r"\b\d{1,2}:\d{2}\b|\b\d{1,2}\s*(?:am|pm)\b|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}\b|\b(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\b", re.I)
+TELEGRAM_ASK = re.compile(r"export\b.{0,40}\btelegram|telegram\b.{0,40}\bexport", re.I)   # K23
+PERMALINK = re.compile(r"https://[\w.-]*slack\.com/archives/([A-Z0-9]+)/p\d+\S*")   # K24
+PRIVATE_LINK = re.compile(r"vercel_share|https?://staging\.|docs\.google\.com|drive\.google\.com|notion\.so|\.internal\b", re.I)
+HANDOFF = re.compile(r"<@U[A-Z0-9]+>,?\s+(can|could|would) you\b|\b(can|could) <@U[A-Z0-9]+>\b", re.I)   # K20 (Dec 1, Maestro cc)
+PRODUCT_SRC = re.compile(r"\b(code|ADR|spec|design doc|docs?)\b", re.I)
+
+
+def skipped_local(item, step, root=None):
+    """basis.not_read names something a local export already holds (K19, Dec 1): the repo's process files, a PR's
+    files, or product code, ADRs, specs and docs (state/snapshots/sa/). Returns where it is, or None."""
+    basis = step.get("basis") if isinstance(step.get("basis"), dict) else {}
+    missed = " | ".join(map(str, basis.get("not_read") or []))
+    if not missed:
+        return None
+    root = Path(root) if root else Path(__file__).resolve().parent.parent
+    snaps = root / "state" / "snapshots"
+    for name, pat in (("PROCESS.md", "*/PROCESS.md"), ("AGENTS.md", "*/AGENTS.md"), ("ledger_check.py", "*/tools/ledger_check.py")):
+        if name.lower() in missed.lower() and any(snaps.glob(pat)):
+            return f"{name}, which is in state/snapshots/"
+    m = re.match(r"^[^:]+:pr:(\d+)$", str(item.get("key") or ""))
+    if m and (root / "state" / "pr" / m.group(1)).is_dir():
+        for f in (root / "state" / "pr" / m.group(1)).rglob("*"):
+            if f.is_file() and len(f.name) >= 6 and f.name.lower() in missed.lower():
+                return f"{f.name}, which is in state/pr/{m.group(1)}/"
+    if PRODUCT_SRC.search(missed) and (snaps / "sa" / "MANIFEST.md").exists():
+        return "product code, ADRs, specs or docs, which are read ahead in state/snapshots/sa/ (MANIFEST.md)"
+    return None
+
+
 def adopts_recommendations(item, step):
     """Why a point-by-point direction draft can't be trusted yet (K17), or None."""
     draft = step.get("draft") or ""
     if step.get("owner_edited") or step.get("brief") or len(POINT_LIST.findall(draft)) < 3 or not REVIEWED.search(" ".join(str(item.get(k) or "") for k in ("title", "context", "summary"))):
         return None
-    basis = step.get("basis") or {}
+    basis = step.get("basis") if isinstance(step.get("basis"), dict) else {}
     read, not_read, assumed = (" | ".join(map(str, basis.get(k) or [])) for k in ("read", "not_read", "assumed"))
     if UNDER_REVIEW.search(not_read):
         return "didn't read the document under review"
@@ -260,7 +360,7 @@ def superseded(step):
     """The label of a later evidence entry, in the same Slack thread as an earlier one, that reverses a status (K16)."""
     seen = {}
     for e in step.get("evidence") or []:
-        m = SLACK_TS.search(str(e.get("url") or ""))
+        m = SLACK_TS.search(str(e.get("url") or "")) if isinstance(e, dict) else None
         if not m:
             continue
         thread, ts = (m.group(1), (m.group(3) or m.group(2)).replace(".", "")), int(m.group(2))   # p-ts and thread_ts, one format

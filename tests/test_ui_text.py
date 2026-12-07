@@ -29,6 +29,13 @@ class UiText(unittest.TestCase):
         for tip in re.findall(r'^\s+\w+: "([^"]*)"', HTML[i:HTML.index("}[k]", i)], re.M):
             self.assertLessEqual(len(tip.split()), 3, tip)
 
+    def test_far_dates_and_snoozes(self):
+        # Nov 30: a reminder for Nov 2027 read "Due Nov 12" and sat in Waiting.
+        html = (Path(__file__).resolve().parent.parent / "app" / "index.html").read_text()
+        self.assertIn('otherYear(dt) ? { year: "numeric" }', html)
+        self.assertIn("!later(i)", html[html.index("const count = v =>"):][:200])
+        self.assertIn("state.showLater || !later(i)", html)
+
 
 if __name__ == "__main__":
     unittest.main()

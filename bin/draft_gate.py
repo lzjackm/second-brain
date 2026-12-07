@@ -42,6 +42,17 @@ GATE_SINCE = "2026-11-25T15:35"   # items created from here carry a brief
 POINT = re.compile(r"^\s*\d{1,2}[.)]\s", re.M)
 REVIEWED = re.compile(r"redline|contract|agreement|term sheet|mark-?up|comments on|review", re.I)
 YOUR_CALL = re.compile(r"\[your call", re.I)
+# Dec 2-3 (docs/incidents.md): drafts answered around a source nobody read, and one "corrected" a partner's launch time
+# with a value the run converted itself. These reasons apply to every gated owner send step, whatever its class.
+ASK_ATTACH = re.compile(r"\b(screenshot|this file|the file|attached|attachment|see image|this image|this doc|the pdf)\b", re.I)
+UNREAD_FILE = re.compile(r"screenshot|\bfile\b|image|attachment|\bpdf\b|photo", re.I)
+SELF_SOURCE = re.compile(r"\b(i|we) (pulled|ran|checked|computed|looked at)\b|\bgoing off\b|\bper (the|my|our) "
+                         r"(sheet|data|table|doc|screenshot|pull)\b|\bfrom (the|my|our) (data|sheet|screenshot|pull|table)\b"
+                         r"|\bmy (data|numbers|pull|table|sheet|analysis)\b|\bthe data i\b", re.I)
+UNREAD_OWN = re.compile(r"\b(data|pull|sheet|table|screenshot|file|export|analysis|numbers)\b", re.I)
+CLOCK = re.compile(r"\b\d{1,2}:\d{2}\b(?:\s*(?:utc|gmt|et|est|edt|pt|pst|pdt))?|\b\d{1,2}\s*(?:am|pm)\b(?:\s*(?:utc|gmt|et|est|edt|pt|pst|pdt))?", re.I)
+QUOTED = re.compile(r"'([^']{3,})'|\"([^\"]{3,})\"")
+CORRECTION = re.compile(r"\b(later than|earlier than|actually|rather than|not \d)", re.I)
 
 # What each class of draft must have read. A draft can be in several classes; it needs all their kinds.
 CLASSES = {
@@ -95,17 +106,58 @@ def day(s):
         return None
 
 
+def clock_times(text):
+    return {re.sub(r"\s+", "", m.group(0).lower()) for m in CLOCK.finditer(str(text or ""))}
+
+
+def source_problems(step, item=None):
+    """Reasons that hold for any owner send: the answer rests on a source the run didn't read (P48), or a brief point
+    states a time its quoted source doesn't contain (P21, G07). Incidents 2026-11-30 (unread screenshot), 2026-12-01
+    (echoed figure), 2026-12-02 (converted launch time)."""
+    out = []
+    basis = step.get("basis") if isinstance(step.get("basis"), dict) else {}
+    unread = [str(x) for x in basis.get("not_read") or []]
+    asks = [step.get("ask")] + [s.get("ask") for s in (item or {}).get("steps") or []]
+    ask = next((a for a in asks if isinstance(a, dict)), {})   # a follow-on step answers the item's ask
+    said = " ".join(str(ask.get(k) or "") for k in ("said", "request"))
+    draft = step.get("draft") or ""
+    files = [u for u in unread if UNREAD_FILE.search(u)]
+    if ASK_ATTACH.search(said) and files:
+        out.append(f"the ask points at {files[0]}, which wasn't read; ask the owner for it instead of answering around it")
+    m = SELF_SOURCE.search(draft)
+    own = [u for u in unread if UNREAD_OWN.search(u)]
+    if m and own:
+        out.append(f"the draft cites \"{m.group(0)}\" but {own[0]} wasn't read; don't cite a source the run didn't open")
+    brief = step.get("brief") if isinstance(step.get("brief"), dict) else {}
+    pts = [p for p in brief.get("points") or [] if isinstance(p, dict)]
+    quoted = set()
+    for p in pts:
+        pos = str(p.get("position") or "")
+        inside = " ".join(a or b for a, b in QUOTED.findall(pos))   # a time inside the owner's quoted words is quoted
+        src = clock_times(p.get("source")) | clock_times(inside)
+        quoted |= src
+        missing = sorted(clock_times(pos) - src)
+        if missing:
+            out.append(f"point \"{str(p.get('point') or '')[:40]}\" states {missing[0]}, but its source doesn't say it; "
+                       "quote the message that does, or leave it as [your call: ...]")
+    theirs = " ".join([said] + [str(p.get("theirs") or "") for p in pts])
+    if CORRECTION.search(draft) and clock_times(theirs) and clock_times(draft) - clock_times(theirs) - quoted:
+        out.append("the draft corrects their time with one no quoted message states; quote it or don't correct them")
+    return out
+
+
 def problems(item, step):
     """Why this draft can't reach the owner yet: a list of plain reasons, empty when it passes."""
     if step.get("owner_edited"):
         return []
+    early = source_problems(step, item)
     cls = classes(item, step)
     if not cls:
-        return []
+        return early
     brief = step.get("brief")
     if not isinstance(brief, dict):
-        return ["no brief: list what you read (with dates) and, point by point, the owner's position and its source"]
-    out = []
+        return early + ["no brief: list what you read (with dates) and, point by point, the owner's position and its source"]
+    out = list(early)
     read = [r for r in brief.get("read") or [] if isinstance(r, dict)]
     have = {r.get("kind") for r in read}
     for c in cls:

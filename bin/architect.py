@@ -50,6 +50,84 @@ def client_q(q, turn):
 
 
 
+def live_read_note():
+    """How runs look up live state (bin/live_read.py), from the private config: networks and read methods, never the key."""
+    import live_read
+    cfg = live_read.config()
+    if not cfg:
+        return ""
+    nets = ", ".join(cfg.get("endpoints") or {})
+    methods = ", ".join(m for ms in (cfg.get("routes") or {}).values() for m in ms)
+    return (f"- **Live state ({cfg.get('name') or 'the API'}).** When the message names an address, ID, order or transaction, look "
+            f"it up instead of telling the client how to: `bin/live_read.sh <network> <method> name=value` (networks: {nets}; "
+            f"default {cfg.get('default') or 'the first'}; use the network the client names). Read methods: {methods}. A live "
+            "result is primary evidence of that account's state now: quote it with the network and time. Check the network "
+            "before concluding anything: a record missing on testnet says nothing about mainnet.")
+
+
+LENGTH_MEDIAN = [None]
+OVER = 1.5   # alone, length sends an answer back only this far over target: the owner writes long when content needs it
+# (Dec 2: at 1.15, 5 of his 8 sent answers would have tripped). Any send-back also carries the target (length_note).
+
+
+def prose_words(text):
+    """Words a reader reads: code blocks, inline code and command lines don't count (a curl line isn't verbosity)."""
+    t = re.sub(r"```.*?```", " ", text or "", flags=re.S)
+    t = re.sub(r"`[^`]*`", " ", t)
+    t = "\n".join(ln for ln in t.splitlines() if not re.match(r"\s*(curl|\$|\{|\[|wget|npm|pip)\b", ln))
+    return len(t.split())
+
+
+def length_note(q, turn, text):
+    """The cut-to target, added to any send-back while the answer is over target at all."""
+    if LENGTH_MEDIAN[0] is None:
+        length_budget()
+    m = LENGTH_MEDIAN[0]
+    if not m:
+        return None
+    n = max(1, len(numbers(client_q(q, turn))))
+    target, words = m * n, prose_words(text)
+    return None if words <= target else (f"Cut to about {target} words (now {words}). Keep every answer, number and needed step; "
+                                         "drop explanation the client didn't ask for, the confirmation step, and alternatives.")
+
+
+def too_long(q, turn, text):
+    """'Cut to about N words' when the answer runs OVER past the owner's sent median per client question, else None."""
+    if LENGTH_MEDIAN[0] is None:
+        length_budget()
+    m = LENGTH_MEDIAN[0]
+    if not m:
+        return None
+    n = max(1, len(numbers(client_q(q, turn))))
+    target, words = m * n, prose_words(text)
+    if words <= target * OVER:
+        return None
+    return (f"Cut to about {target} words (now {words}; the answers the owner sends run about {m} per question). "
+            "Keep every answer, number and needed step; drop explanation the client didn't ask for, the confirmation step, and alternatives.")
+
+
+def length_budget():
+    """Words per client question in the answers the owner actually sent (What I sent), as a target for the writer and
+    the reviewer (Nov 29: drafts ran about twice the length of what was sent). Empty until there are 3 sent answers."""
+    import statistics
+    per = []
+    for f in DIR.glob("*.json"):
+        try:
+            q = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        for t in q.get("turns") or []:
+            if (t.get("sent") or {}).get("text"):
+                n = max(1, len(numbers(client_q(q, t))))
+                per.append(len(t["sent"]["text"].split()) / n)
+    if len(per) < 3:
+        return ""
+    m = int(statistics.median(per))
+    LENGTH_MEDIAN[0] = m
+    return (f"**Length:** the answers the owner actually sent run about {m} words per client question (median of {len(per)}); "
+            f"a single-fact question is often one line. Aim at or under that; a draft well over it is carrying what wasn't asked (V16).")
+
+
 def sa_fill(tpl):
     """The Solutions Architect's sources come from modules.architect in config/brain.json."""
     m = (CFG.get("modules") or {}).get("architect") or {}
@@ -57,6 +135,7 @@ def sa_fill(tpl):
     n = len(auth)
     gh = m.get("github") or []
     cf = m.get("conflicts_file")
+    tpl = tpl.replace("{{LIVE_READ}}", live_read_note()).replace("{{LENGTH_BUDGET}}", length_budget())
     return (tpl.replace("{{SA_SOURCES}}", "\n".join(f"{i}. {a}" for i, a in enumerate(auth, 1)))
             .replace("{{SA_NEXT}}", str(n + 1)).replace("{{SA_NEXT1}}", str(n + 2)).replace("{{SA_NEXT2}}", str(n + 3))
             .replace("{{SA_GITHUB}}", (" (" + ", ".join(f"`gh pr list -R {r} --search \"<terms>\" --state all`" for r in gh) + ", `gh issue list`)") if gh else "")
@@ -152,11 +231,19 @@ def segments(final):
                    "medium": "Only in " + (src.get("label") or "Slack or Drive"),
                    "high": "Confirmed in " + (src.get("label") or "a primary source")}[lv]
             out.append({"text": p, "level": lv, "why": why[:220], "ref": src.get("ref"), "claims": [c.get("id") for c in cs]})
-        elif final.get("spans") and re.search(r"\d|\b(will|is|are|has|planned|live|supports?)\b", p, re.I):
+        elif final.get("spans") and not verdict(p) and re.search(r"\d|\b(will|is|are|has|planned|live|supports?)\b", LABEL.sub("", p), re.I):
             out.append({"text": p, "level": "low", "why": "The writer cited no source for this"})
         else:
             out.append({"text": p})
     return out
+
+
+def verdict(p):
+    """A short lead-in ("1. Main account: Yes." / "Yes, that's right.") answers with the sourced sentences after it; it
+    needs no source of its own (Dec 1: these were flagged "The writer cited no source" on an all-confirmed answer)."""
+    t = re.sub(r"^\s*[A-Za-z]?\d+[.:)]\s*", "", p).strip()
+    t = re.sub(r"^[^.:]{1,40}:\s*", "", t)   # "Main account: "
+    return bool(re.match(r"^(yes|no|not yet|correct|right|that's right|it depends)\b[^.]{0,30}\.?$", t, re.I))
 
 
 LABEL = re.compile(r"^\s*([A-Za-z]?\d+(?:\s*(?:/|-|and)\s*[A-Za-z]?\d+)*)\s*[.:)]")
@@ -210,8 +297,22 @@ def counts(final):
     sentences, so a weak claim no sentence matched is never hidden."""
     claims = [c for c in final.get("claims") or [] if c.get("shareable") is not False]
     lv = collections.Counter(claim_level(c) for c in claims)
-    partly = [{"where": str(q.get("where") or "").strip()[:12], "q": q.get("q", ""), "answered": q.get("answered")}
-              for q in final.get("questions") or [] if q.get("answered") in ("partly", "no")]
+    # One entry per client question number: the reviewer sometimes splits one numbered question into its sub-points
+    # (Dec 1: "Q2 partly answered" three times for a single question 2).
+    partly, seen = [], {}
+    for q in final.get("questions") or []:
+        if q.get("answered") not in ("partly", "no"):
+            continue
+        where = str(q.get("where") or "").strip()[:12]
+        if where and where in seen:
+            seen[where].setdefault("parts", []).append(q.get("q", ""))
+            if q.get("answered") == "no":
+                seen[where]["answered"] = "no"
+            continue
+        e = {"where": where, "q": q.get("q", ""), "answered": q.get("answered")}
+        partly.append(e)
+        if where:
+            seen[where] = e
     return {"low": lv["low"], "medium": lv["medium"], "partly": len(partly), "partly_list": partly[:8]}
 
 
@@ -349,7 +450,7 @@ def confidence(final):
     if unans:
         low.append(f"{unans} question{'s' if unans > 1 else ''} unanswered")
     if not final.get("verified"):
-        mid.append("not checked by the reviewer")
+        mid.append("source check didn't finish: " + final["verify_failed"] if final.get("verify_failed") else "not checked by the reviewer")
     if oc[None] and final.get("verified"):
         mid.append(f"{oc[None]} claim{'s' if oc[None] > 1 else ''} unchecked")
     if final.get("unconfirmed"):
@@ -459,7 +560,11 @@ def prompt(i, out):
                              .replace("{{ANSWER}}", json.dumps({k: base.get(k) for k in ("shareable_answer", "internal_notes", "claims", "questions", "conflicts", "gaps")}, indent=1, ensure_ascii=False))
                              .replace("{{FEEDBACK}}", turn["question"]) + know)
         return
-    earlier = [f"Q: {t['question']}\nA: {(t.get('final') or {}).get('shareable_answer', '')}" for t in q["turns"][:-1]]
+    # Only what the owner sent is what the client has seen (G12). Dec 1: a writer "took back" an earlier draft that was
+    # never sent ("please disregard the -12024 I posted earlier").
+    earlier = [f"Q: {t['question']}\n" + (f"What the owner sent the client: {t['sent']['text']}" if (t.get("sent") or {}).get("text")
+               else f"Draft (never sent; the client has not seen it, so never refer back to or correct it): {(t.get('final') or {}).get('shareable_answer', '')}")
+               for t in q["turns"][:-1]]
     ctx = (f"Client or context: {q['context']}\n" if q.get("context") else "")
     if earlier:
         ctx += "\nEarlier in this thread (this is a follow-up):\n" + "\n\n".join(earlier) + "\n"
@@ -469,7 +574,10 @@ def prompt(i, out):
                    for f, _ in knowledge.match(turn["question"] + " " + q.get("context", "")))
     if know:
         ctx += "\nThe owner's positions on this topic (internal; never quote them to the client, but never contradict them):" + know + "\n"
-    tpl = sa_fill((ROOT / "prompts" / "architect.md").read_text())
+    raw = (ROOT / "prompts" / "architect.md").read_text()
+    if turn.get("depth") == "exhaustive":   # the exhaustive writer only reads findings; the docs lane and verify look up live state
+        raw = raw.replace("{{LIVE_READ}}\n", "")
+    tpl = sa_fill(raw)
     ctx += sent_examples(i)
     since = datetime.fromisoformat(turn["ts"]).timestamp() if turn.get("ts") else 0
     Path(out).write_text(with_images(tpl, q, turn).replace("{{NOW}}", now()).replace("{{DEPTH}}", turn["depth"])
@@ -525,6 +633,7 @@ def lane_prompt(i, lane, out, digest=None, qs=""):
                + ("\n- GitHub PRs and issues: " + ", ".join(f"`gh pr list -R {r} --search \"<terms>\" --state all`, `gh issue list -R {r} --search \"<terms>\"`" for r in gh) if gh else ""))
         dig = lane_digest(digest, qs)
         extra = ((f"- Your questions: {qs}. Another run searches the docs for the others; cover yours thoroughly and skip theirs.\n" if qs else "")
+                 + (live_read_note() + " Mark a live result `authority: primary`, `status: live`.\n" if live_read_note() else "")
                  + "- Do not search Slack, Drive or other connected apps: the other run covers them.\n"
                  "- Code already searched every snapshot for your questions' terms, and the passages around each hit are below. "
                  "Work from them first: open a file only when a passage is cut short or you need what surrounds it, then search "
@@ -685,7 +794,7 @@ def sent_examples(i, n=3):
         except (OSError, json.JSONDecodeError):
             continue
         for t in reversed(q.get("turns") or []):
-            if t.get("sent") and t.get("kind") != "revise":
+            if t.get("sent"):   # a rewrite turn answers the same client message (client_q); Nov 29: these were skipped
                 got.append((client_q(q, t)[:1500], t["sent"]["text"][:2500]))
                 break
         if len(got) >= n:
@@ -766,6 +875,12 @@ def apply(i, alog, vlog):
         final["voice_fixes"] = ver.get("voice_fixes") or []
         final["verified"] = True
         final["edit_log"] = edit_log(ans.get("shareable_answer", ""), final["shareable_answer"], ver, final["claims"])
+    if not ver:   # say why nothing was checked, so it reads as a failed check and not as an unsourced answer
+        err = Path(f"{vlog}.err").read_text().strip()[-160:] if vlog and Path(f"{vlog}.err").exists() else ""
+        final["verify_failed"] = err or "the source check returned nothing"
+    back = refers_back(q, final["shareable_answer"])
+    if back:
+        final["conflicts"] = final["conflicts"] + [back]
     final["unconfirmed"] = checks.architect_claims(final["claims"])  # K10
     final["model_confidence"] = final.get("confidence")
     final["confidence"], final["confidence_why"] = confidence(final)
@@ -774,8 +889,14 @@ def apply(i, alog, vlog):
     turn["final"] = final
     q["status"] = "done"
     import prose_lint  # noqa: E402  (declauding's linter)
-    tics = prose_lint.summary(final.get("shareable_answer") or "", 6) if not ver else ""   # verify already fixed them
+    # Lint after verify too: its voice edits can add tics (Dec 2: it wrote "Or skip the code:").
+    tics = prose_lint.summary(final.get("shareable_answer") or "", 6)
     fixes = problems(q, turn, final)
+    long = too_long(q, turn, final.get("shareable_answer") or "")
+    if long:
+        fixes = fixes + [long]
+    elif (tics or fixes) and length_note(q, turn, final.get("shareable_answer") or ""):
+        fixes = fixes + [length_note(q, turn, final.get("shareable_answer") or "")]
     final["code_flags"] = fixes
     # Routes the research found that the answer doesn't name: a note for the owner, not a rewrite (Nov 20: forcing them in
     # doubled the length and added a 4-minute pass). Shown under "Reasoning and checks".
@@ -812,7 +933,7 @@ def message_prompt(i, out):
         ctx += "\nThis revises the draft below. Change what the owner asked; keep the rest:\n\n" + "\n\n".join(earlier[-1:]) + "\n"
     elif earlier:
         ctx += "\nEarlier in this thread:\n\n" + "\n\n".join(earlier) + "\n"
-    tpl = (ROOT / "prompts" / "architect-message.md").read_text()
+    tpl = (ROOT / "prompts" / "architect-message.md").read_text().replace("{{LIVE_READ}}", live_read_note())
     Path(out).write_text(tpl.replace("{{QUESTION}}", turn["question"]).replace("{{CONTEXT}}", ctx).replace("{{NOW}}", now()))
 
 
@@ -851,10 +972,30 @@ def message_apply(i, alog):
     q["status"] = "done"
     save(q)
 
+BACKREF = re.compile(r"[^.\n]*\b(I (posted|sent|said|shared|mentioned) (earlier|before|above)|as I mentioned|disregard|correction to|"
+                     r"ignore (my|the) (earlier|previous))\b[^.\n]*[.\n]?", re.I)
+
+
+def refers_back(q, text):
+    """A sentence that refers back to an earlier reply when nothing in this thread was marked sent: the client never saw
+    it (G12, Dec 1). Returns a note for the owner, or None."""
+    m = BACKREF.search(text or "")
+    if not m or any((t.get("sent") or {}).get("text") for t in q.get("turns") or []):
+        return None
+    return ("Refers back to an earlier reply (\"" + m.group(0).strip()[:120] + "\"), but nothing in this thread was marked as "
+            "sent. If the client never saw it, cut that sentence.")
+
+
+def has_result(log):
+    """Exit 0 when a run log holds a JSON result (architect.sh retries a source check that returned nothing)."""
+    sys.exit(0 if log and Path(log).exists() and last_json(Path(log).read_text()) else 1)
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1]
     {"prompt": lambda: prompt(*sys.argv[2:4]), "verify-prompt": lambda: verify_prompt(*sys.argv[2:5]),
      "message-prompt": lambda: message_prompt(*sys.argv[2:4]), "message-apply": lambda: message_apply(*sys.argv[2:4]),
      "apply": lambda: apply(*sys.argv[2:5]), "lane-prompt": lambda: lane_prompt(*sys.argv[2:7]),
      "lanes": lambda: print("\n".join(f"{n} {qs}" for n, qs in lanes_for(sys.argv[2]))),
-     "lane-save": lambda: lane_save(*sys.argv[2:5]), "draft": lambda: draft(*sys.argv[2:4])}[cmd]()
+     "lane-save": lambda: lane_save(*sys.argv[2:5]), "draft": lambda: draft(*sys.argv[2:4]),
+     "has-result": lambda: has_result(sys.argv[2] if len(sys.argv) > 2 else "")}[cmd]()

@@ -22,3 +22,5 @@ Rules: never change a step {{OWNER_FIRST}} resolved in the app. Never set item s
 Retitle: for every item with a step finished since its last sync (by anyone, including {{OWNER_FIRST}} in the app), make `title`, `context` and `recommendation` describe only the work still open (S10, S16).
 
 End with one line: `checked N, closed steps C, advanced A, redrafted R, staled S`.
+
+Read `state/snapshots/sa/MANIFEST.md` before writing about how a product works: it lists the code, ADRs, specs and published docs already exported, and they outrank Slack and meeting notes (P41). For an item whose key is `<area>:pr:<n>`, the PR's files are in `state/pr/<n>/` and its check output in `state/pr/<n>-review/check.txt`; the repo's own rules (`PROCESS.md`, `AGENTS.md`, `tools/ledger_check.py`) are in `state/snapshots/<ledger area>/`. Read them there instead of listing them as not read.

@@ -2,6 +2,11 @@
 
 Releases of the second-brain template. Run `/update-brain` to pull one in.
 
+## Unreleased (2026-12-07)
+
+Changed: .claude-plugin (1 files), app (2 files), bin (21 files), config (1 files), docs (1 files), plugins (1 files), prompts (8 files), queue (1 files), tests (2 files).
+- (Describe the user-facing changes here before merging.)
+
 ## v0.5.14 (2026-11-29)
 
 - **Draft a message in about a minute.** The Solution Architect has a Message mode for broadcasts and team updates. One run fires every search at once: your DMs with the people you name (your notes and links, with forwarded messages read in their thread), the reference person's past messages, and the decision log, docs, Slack and Drive copies for the facts. It returns the draft, your notes applied or left out with a reason, the facts with their sources, and what to check before sending. Code traces every link in the draft to where the run found it.

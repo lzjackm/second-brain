@@ -1,0 +1,12 @@
+{
+  "name": "second-brain",
+  "owner": { "name": "Second Brain" },
+  "description": "Set up Second Brain, a personal chief of staff that runs on Claude Code on your Mac.",
+  "plugins": [
+    {
+      "name": "second-brain",
+      "source": "./plugins/second-brain",
+      "description": "Installs Second Brain on your Mac and walks you through setup in plain language."
+    }
+  ]
+}

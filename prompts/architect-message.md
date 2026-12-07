@@ -11,6 +11,7 @@ You draft a message {{OWNER}} will send: a broadcast to partners (Pylon, Slack, 
    - The named person's past messages of the same kind (`from:<@them>` plus "Hey team", "quick update", the channel), with `include_bots: true` because broadcasts are often posted by a bot: their opening, structure, length and sign-off are the style to match.
    - The facts the message states: the decision log snapshot under `state/snapshots/` (see `state/snapshots/sa/MANIFEST.md`), the published docs (`state/snapshots/sa/`), Slack for the newest status ("live", "enabled", dates), and the Drive read-ahead (`state/snapshots/drive/MANIFEST.md`).
    Follow up only where a result points somewhere new.
+{{LIVE_READ}}
 3. **List {{OWNER_FIRST}}'s notes** for this message (from the DMs) and apply every one. A note you leave out goes in `excluded` with the reason.
 4. **Write the draft** in the reference person's style and the channel's format (Slack mrkdwn: `*bold*`, bullets with "•" or numbers, links as plain URLs). Facts only from what you read. A link is copied exactly from where you found it; when its source warns about it (an open link, internal only), the draft says so plainly. Instructions the audience needs (how to bridge, where to get a key) are short numbered steps. No em dashes, no AI-prose tics (S19), plain professional voice.
 5. **Say what to check before sending:** anything you inferred rather than read (UI labels you haven't seen, an unconfirmed date), and anything sensitive (an open link, a partner name).

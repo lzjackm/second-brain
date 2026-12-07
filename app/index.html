@@ -89,6 +89,9 @@ body.chat-open .bar .btn.ghost kbd { display: none; }
 .row::before { content: ""; position: absolute; left: 6px; top: 13px; bottom: 13px; width: 3px; border-radius: 2px; background: transparent; }
 .row.p-hot::before { background: var(--bad); }
 .row:hover { background: var(--hover); } .row.sel { background: var(--select); }
+.alistcol .row { width: 100%; text-align: left; border: 0; background: transparent; font: inherit; color: inherit; } .alistcol .row:hover { background: var(--hover); }
+.alistcol .row.sel { background: var(--select); } .alistcol .row.sel::before { background: var(--accent); }
+.alistcol .row .title { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .row .title { font-weight: 500; line-height: 1.35; padding-right: 14px; }
 .row .next { font-size: 13px; color: var(--ink-2); line-height: 1.35; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .row .meta { display: flex; align-items: center; gap: 8px; margin-top: 3px; font-size: 12px; color: var(--ink-3); }
@@ -668,14 +671,16 @@ kbd { font: 500 11px/16px var(--font); color: var(--ink-3); background: var(--fi
 .ans .icode { font-family: var(--mono); font-size: 13px; padding: 1px 4px; border-radius: 4px; background: var(--hover); color: var(--ink); }
 .ans .cseg.medium { text-decoration: underline dotted var(--ink-3); text-underline-offset: 4px; text-decoration-thickness: 1.5px; }
 .ans .cseg.medium:hover, .ans .cseg.medium.on { background: var(--hover); }
+/* Confirmed sentences carry no mark but still open their source on click (Dec 1: a high answer looked unsourced). */
+.ans .cseg.high:hover, .ans .cseg.high.on { background: var(--hover); }
 .segc { border: 0; background: none; padding: 0 0 0 10px; font: 500 12px/16px var(--font); cursor: pointer; color: var(--ink-3); }
 .segc.low { color: var(--warn); } .segc.ok { color: var(--ok); cursor: default; }
 .segc:hover:not(.ok) { text-decoration: underline; }
 #segtip { position: fixed; z-index: 60; max-width: 360px; padding: 8px 10px; border-radius: var(--r); background: var(--raised-2); color: var(--ink); box-shadow: var(--shadow); font-size: 12px; line-height: 17px; display: none; animation: rise var(--t1) var(--out); }
 #segtip.show { display: block; }
-#segtip .plist2 { margin: 6px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
-#segtip .qlab { margin-right: 6px; padding: 0 6px; border: 0; border-radius: 4px; background: var(--hover); color: var(--ink); font: 500 11px/18px var(--mono); cursor: pointer; }
-#segtip .qlab:hover { background: var(--select); }
+.plist { margin: 0; padding: 8px 16px; list-style: none; display: flex; flex-direction: column; gap: 4px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--ink-2); }
+.plist .qlab, #segtip .qlab { margin-right: 6px; padding: 0 6px; border: 0; border-radius: 4px; background: var(--hover); color: var(--ink); font: 500 11px/18px var(--mono); cursor: pointer; }
+.plist .qlab:hover, #segtip .qlab:hover { background: var(--select); }
 .ans .flash { background: color-mix(in srgb, var(--accent) 22%, transparent); border-radius: 3px; transition: background-color var(--t3) var(--out); } #segtip .r { display: block; margin-top: 4px; color: var(--ink-3); font-family: var(--mono); font-size: 11px; word-break: break-all; }
 /* Switching items: the reading pane eases in (Linear: about 120ms), instead of swapping. */
 #detail .focus.enter { animation: settle var(--t1) var(--out); }
@@ -719,6 +724,10 @@ body.kbnav .row.sel { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--acc
 /* List sections: Overdue and Today rise to the top; Done groups by day. A label, a count, no rule. */
 .lsec { display: flex; align-items: baseline; gap: 8px; padding: 14px 12px 4px 16px; font-size: 12px; font-weight: 500; color: var(--ink-3); }
 .lsec:first-child { padding-top: 4px; }
+.confwhy { font-size: 12px; color: var(--ink-3); margin-left: 6px; }
+.gtoggle { display: flex; align-items: center; gap: 4px; width: 100%; border: 0; background: none; cursor: pointer; text-align: left; }
+.gtoggle svg { width: 12px; height: 12px; }
+.laterline { margin: 8px 12px; color: var(--ink-3); }
 .lsec .c { font-variant-numeric: tabular-nums; color: var(--ink-4); }
 .lsec.bad { color: var(--bad); }
 /* Row actions on hover (Jace): they cover the due text, on the row's own background. */
@@ -924,8 +933,12 @@ function toast(html, bad = false, act = null) {
 }
 function etNow() { return new Date(new Date().toLocaleString("en-US", { timeZone: "America/New_York" })); }
 function daysUntil(d) { if (!d) return null; const n = etNow(); n.setHours(0, 0, 0, 0); return Math.round((new Date(d + "T00:00:00") - n) / 86400000); }
-function fmtDate(d) { return new Date(d + "T00:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" }); }
-function fmtTs(ts) { if (!ts) return ""; return new Date(ts).toLocaleString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); }
+// A date outside this year shows its year (Nov 30: a reminder for Nov 2027 read "Due Nov 12" and looked overdue).
+const MORE = ["synopsis", "learn", "stats"];
+function moreOpen() { if (MORE.includes(state.view)) return true; try { return localStorage.getItem("jb.moreOpen") === "1"; } catch { return false; } }
+const otherYear = dt => dt.getFullYear() !== etNow().getFullYear();
+function fmtDate(d) { const dt = new Date(d + "T00:00:00"); return dt.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(otherYear(dt) ? { year: "numeric" } : {}) }); }
+function fmtTs(ts) { if (!ts) return ""; const dt = new Date(ts); return dt.toLocaleString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", ...(otherYear(dt) ? { year: "numeric" } : {}) }); }
 function dueTag(d) {
   const n = daysUntil(d); if (n === null || isNaN(n)) return "";
   const l = n < 0 ? `${-n}d overdue` : n === 0 ? "Due today" : n === 1 ? "Due tomorrow" : `Due ${fmtDate(d)}`;
@@ -984,7 +997,11 @@ async function loadMeta() {
   Object.assign(state, { leads: r.leads, executor: r.executor_running, revising: r.revising || [], agents: r.agents || [], chatting: r.chatting || [] });
   renderRail();
 }
-const inView = i => (VIEW_OF[i.status] || "queue") === state.view;
+// Snoozed more than 30 days out is a reminder for later, not something to wait on now: it leaves Waiting and its count,
+// behind one line under the list (Nov 30: a renewal reminder for Nov 2027 sat in Waiting).
+const LATER_MS = 30 * 864e5;
+const later = i => i.status === "snoozed" && i.snooze_until && new Date(i.snooze_until) - Date.now() > LATER_MS;
+const inView = i => (VIEW_OF[i.status] || "queue") === state.view && (state.showLater || !later(i));
 /* List sections (Nov 29, after Jace, Missive and Linear). Needs me and Waiting: Overdue and Today rise to the top, the
    rest stays in priority order. Done: by the day it closed. visible() sorts by section first, so the keyboard order
    (state.sel) and the drawn order stay one list. */
@@ -1004,12 +1021,12 @@ function visible() {
 }
 const current = () => visible()[state.sel];
 const areas = () => [...new Set(state.items.map(i => i.area))].sort();
-const count = v => state.items.filter(i => (VIEW_OF[i.status] || "queue") === v && (state.area === "all" || i.area === state.area)).length;
+const count = v => state.items.filter(i => (VIEW_OF[i.status] || "queue") === v && !later(i) && (state.area === "all" || i.area === state.area)).length;
 
 /* ---------- render ---------- */
 function render() {
   renderRail();
-  $("shell").classList.toggle("wide", !LISTS.includes(state.view));  // an empty list keeps its column and shows its empty state there
+  $("shell").classList.toggle("wide", !LISTS.includes(state.view) && state.view !== "architect");  // Solution Architect keeps its question list beside the answer (UX review, Dec 4)  // an empty list keeps its column and shows its empty state there
   $("shell").classList.remove("slim");  // the list keeps one width however many items it holds (it used to narrow at 3 or fewer)
   const leave = () => state.chat && state.mode === "talk" ? renderDrawer() : setChat(false);  // an agent conversation stays open across pages
   if (state.view === "synopsis") { renderSynopsis(state.synDate); return leave(); }
@@ -1026,12 +1043,13 @@ function renderRail() {
     state.chatting.length && "Answering", state.revising.length && "Revising", state.executor && "Sending"].filter(Boolean);
   const last = state.leads.map(l => l.last_run).filter(Boolean).sort().pop();
   const nav = keys => VIEWS.filter(v => keys.includes(v[0])).map(([k, l, ic]) => `<button class="nav ${state.view === k ? "on" : ""}" data-view="${k}">${icon(ic)}<span class="lbl">${l}</span><span class="n ${k === "queue" && count("queue") ? "hot" : ""}">${LISTS.includes(k) ? count(k) || "" : ""}</span></button>`).join("");
+  // Rarely used views sit in a collapsed More group; it opens on its own when one of them is showing (UX review, Nov 29).
   $("rail").innerHTML = `
     <div class="wordmark">${esc(CFG.brain_name || "Second Brain")} <button class="iconbtn" data-theme-toggle title="Light or dark">${icon("sun")}</button></div>
     <button class="cmdk" data-palette>${icon("search")}<span>Search</span><kbd>⌘K</kbd></button>
     <div class="group">${nav(LISTS)}</div>
     <div class="group">${nav(["meetings", "architect"])}</div>
-    <div class="group"><div class="glabel">More</div>${nav(["synopsis", "learn", "stats"])}</div>
+    <div class="group"><button class="glabel gtoggle" data-more-toggle aria-expanded="${moreOpen()}">More ${icon(moreOpen() ? "down" : "right")}</button>${moreOpen() ? nav(MORE) : ""}</div>
     <div class="group"><div class="glabel">Setup</div>${nav(["connectors"])}</div>
     <div class="foot">
       <div class="status"><span class="dot ${busy.length ? "live" : ""}"></span>${busy.length ? esc(busy.join(" · ")) : `All quiet${last ? " · checked " + esc(fmtTs(last).split(", ").pop()) : ""}`}</div>
@@ -1068,7 +1086,7 @@ function renderList() {
     <div class="lhead"><div class="t">${VIEWS.find(v => v[0] === state.view)[1]}<span class="c">${items.length || ""}</span>
         ${state.type !== "all" && CATS[state.type] ? `<button class="fpill" data-type="all" title="Clear filter">${esc(CATS[state.type][0])}${icon("x")}</button>` : ""}
         <span class="grow"></span>${state.view === "queue" ? `<button class="iconbtn" data-todo="open" title="New to-do (N)">${icon("plus")}</button>` : ""}${types.length > 2 && state.view !== "done" ? `<button class="iconbtn" data-menu="filter" title="Filter by category">${icon("more")}</button>` : ""}</div></div>
-    <div id="rows" class="${state.picked.size ? "picking" : ""}">${!state.loaded ? skelRows(6) : items.length ? listRows(items) : ""}</div>${bulkBar()}`;
+    <div id="rows" class="${state.picked.size ? "picking" : ""}">${!state.loaded ? skelRows(6) : items.length ? listRows(items) : ""}</div>${laterLine()}${bulkBar()}`;
   $("rows").scrollTop = keep;  // the 8s refresh rebuilds the list; keep the owner's place
   if (sameList && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
     document.querySelectorAll("#rows .row").forEach(r => {
@@ -1113,6 +1131,11 @@ function rowActs(i, n) {
   if (state.view === "done") return `<div class="racts">${b("reopen", "undo", "Reopen")}</div>`;
   const doable = cs && isOwner(cs.owner) && (cs.execute?.kind || "none") === "none" && (cs.status || "todo") === "todo" && !revising(cs);
   return `<div class="racts">${doable ? b("do_step", "check", "Mark done") : ""}${i.status !== "snoozed" ? b("snooze", "clock", "Snooze") : ""}${b("dismiss", "ban", "Dismiss", "bad")}</div>`;
+}
+function laterLine() {
+  if (state.view !== "waiting") return "";
+  const n = state.items.filter(i => later(i) && (state.area === "all" || i.area === state.area)).length;
+  return n ? `<button class="btn ghost sm laterline" data-later>${state.showLater ? "Hide" : "Show"} ${n} snoozed for later</button>` : "";
 }
 function bulkBar() {
   const n = state.picked.size; if (!n || state.view === "done") return "";
@@ -1178,7 +1201,7 @@ function currentCard(i, s, why) {
       ${mine && s.conflicts?.length ? `<ol class="conflicts">${s.conflicts.map(c => `<li><div class="ct">${esc(c.topic)}</div><div><span class="lbl">Your notes</span> ${esc(c.yours)}</div><div><span class="lbl">Meeting notes</span> ${esc(c.notes_say)}${c.notes_url ? ` <a href="${safeUrl(c.notes_url)}" target="_blank" rel="noopener">source</a>` : ""}</div>${c.affects ? `<div class="soft">Changes: ${esc(c.affects)}</div>` : ""}</li>`).join("")}</ol>` : ""}
       ${hasDraft ? `<div class="draftwrap"><textarea class="draft" id="draft" data-step="${esc(s.id)}" spellcheck="true" ${busy ? "disabled" : ""}>${esc(s.draft || "")}</textarea><button class="iconbtn copybtn" data-copy-draft title="Copy" aria-label="Copy the text">${icon("copy")}</button></div>` : ""}
       <div class="bar">${busy && !blocked ? "" : primary}${mine && kind === "none" && s.execute?.url ? `<a class="btn ghost keep" href="${safeUrl(s.execute.url)}" target="_blank" rel="noopener" title="Open ${esc(s.execute.target_label || "link")}">${icon("out")}<span class="lbl">Open ${esc(s.execute.target_label || "link")}</span></a>` : ""}
-        ${!busy ? `<button class="btn ghost" data-step-act="step_done_elsewhere">${icon("out")}<span class="lbl">Done elsewhere</span> <kbd>x</kbd></button>` : ""}
+        ${!busy ? `<button class="btn ghost" data-step-act="skip_step">${icon("skip")}<span class="lbl">Skip</span> <kbd>z</kbd></button>` : ""}
         <button class="btn ghost" data-chat-open>${icon("chat")}<span class="lbl">Ask</span> <kbd>c</kbd>${unread(i) ? '<span class="badge-dot"></span>' : ""}</button>
         ${busy && !blocked ? "" : `<button class="btn ghost" data-step-act="agent_step" >${icon("bot")}<span class="lbl">${agent ? "Retry agent" : "Agent"}</span> <kbd>h</kbd></button>`}
         <span class="grow"></span>
@@ -1425,7 +1448,7 @@ function renderTalk(d, i) {
 setInterval(() => { const t = state.talk; if (state.chat && state.mode === "talk" && (!t || t.running || t.waiting || (t.messages?.length && t.messages.at(-1).role !== "agent"))) loadTalk(); }, 3000);
 
 /* ---------- menus and palette ---------- */
-const STEP_MENU = [["revise_step", "pen", "Revise draft", "v"], ["skip_step", "skip", "Skip this step", "z"]];  // Done elsewhere and Agent live on the toolbar (UX review, Nov 20)
+const STEP_MENU = [["revise_step", "pen", "Revise draft", "v"], ["step_done_elsewhere", "out", "Done elsewhere", "x"]];  // Skip and Agent live on the toolbar: Skip is used more than Done elsewhere (UX review, Nov 27)
 const ITEM_MENU = [["done_elsewhere", "out", "Whole item done elsewhere", "⇧X"], ["waiting", "hourglass", "Waiting on someone", "w"], ["snooze", "clock", "Snooze…", "s"], ["delegate", "user", "Delegate", "d"], ["reopen", "undo", "Reopen", "u"], ["-"], ["dismiss", "ban", "Dismiss", "r", "bad"]];
 // Category filter for the list (the ⋯ next to its title): each category in view with its count; the current one checked.
 function filterMenu() {
@@ -2061,7 +2084,8 @@ async function renderArchHome() {
     "Paste a client's or partner's question. It searches your specs, docs and repos in the order you trust them, a second agent checks every claim against its source, and you get a short, paste-ready answer.",
     "In Claude Code, in this folder, say <b>set up the Solution Architect</b> (or run <code>/onboard</code> and pick it in step 5). It asks which repos hold your specs and docs and in what order to trust them, then adds <code>modules.architect</code> to <code>config/brain.json</code>. Reload this page when it's done. Details: <code>docs/modules.md</code>.");
   const { questions } = await (await fetch("/api/architect")).json(), A = state.arch;
-  $("detail").innerHTML = `<div class="page" id="arch-page" style="max-width:960px">
+  renderArchList(questions);
+  $("detail").innerHTML = `<div class="page" id="arch-page" style="max-width:720px">
     <div class="h">Solution Architect</div>
     <div class="askbox">
       <textarea id="arch-q" rows="4" placeholder="${esc(CFG.modules?.architect?.placeholder || "Client's question")}"></textarea>
@@ -2069,13 +2093,21 @@ async function renderArchHome() {
         <div class="seg"><button class="${A.depth === "quick" ? "on" : ""}" data-arch-depth="quick">Quick</button><button class="${A.depth === "exhaustive" ? "on" : ""}" data-arch-depth="exhaustive">Exhaustive</button><button class="${A.depth === "message" ? "on" : ""}" data-arch-depth="message" title="Draft a message">Message</button></div>
         <button class="btn primary sm" data-arch-ask>${icon("search")}Find the answer</button></div>
     </div>
-    ${questions.length ? `<div class="h" style="font-size:16px; margin-top:8px">Asked</div><div class="alist">${questions.map(x => `<button class="arow" data-arch="${esc(x.id)}">
-        <div class="aq">${esc(x.question)}</div>
-        <div class="meta">${x.context ? `<span>${esc(x.context)}</span>` : ""}${x.busy ? `<span class="dots"><i></i><i></i><i></i></span><span>Working</span>` : x.error ? `<span class="tag bad">Failed</span>` : x.confidence ? `<span class="tag ${CONF[x.confidence] || ""}">${esc(x.confidence)} confidence</span>` : ""}${x.turns > 1 ? `<span>${x.turns} turns</span>` : ""}${x.rating ? icon(x.rating) : ""}<span style="margin-left:auto">${esc(fmtTs(x.updated))}</span></div>
-      </button>`).join("")}</div>` : ""}
   </div>`;
   $("arch-q")?.focus();
 }
+// The asked questions live in the list column (UX review, Dec 4: Back was clicked 32 times in a week to switch questions).
+function archMeta(x) {
+  return `${x.context ? `<span>${esc(x.context)}</span>` : ""}${x.busy ? `<span class="dots"><i></i><i></i><i></i></span><span>Working</span>` : x.error ? `<span class="tag bad">Failed</span>` : x.confidence ? `<span class="tag ${CONF[x.confidence] || ""}">${esc(x.confidence)} confidence</span>` : ""}${x.turns > 1 ? `<span>${x.turns} turns</span>` : ""}${x.rating ? icon(x.rating) : ""}<span style="margin-left:auto">${esc(fmtTs(x.updated))}</span>`;
+}
+function renderArchList(questions) {
+  const A = state.arch, keep = $("rows")?.scrollTop || 0;
+  $("list").innerHTML = `<div class="lhead"><div class="t">Asked<span class="c">${questions.length || ""}</span></div></div>
+    <div id="rows" class="alistcol"><button class="row ${A.id ? "" : "sel"}" data-arch-new><div class="title">${icon("plus")} New question</div></button>
+    ${questions.map(x => `<button class="row ${x.id === A.id ? "sel" : ""}" data-arch="${esc(x.id)}"><div class="title">${esc(x.question)}</div><div class="meta">${archMeta(x)}</div></button>`).join("")}</div>`;
+  $("rows").scrollTop = keep;
+}
+async function refreshArchList() { try { renderArchList((await (await fetch("/api/architect")).json()).questions); } catch {} }
 // Sentence confidence (Nov 24): amber = check before sending (refuted, unsupported, unchecked, or no source cited);
 // dotted = only in Slack, Drive or the ledger; unmarked = confirmed in code, an ADR, a spec or the published docs.
 function segHtml(f) {
@@ -2083,9 +2115,19 @@ function segHtml(f) {
   // Visual only: labels bold and `code` in mono; the characters are unchanged, so what you copy is exactly the answer.
   const dress = t => esc(t).replace(/^(\s*)([A-Za-z]?\d+(?:\s*(?:\/|-|and)\s*[A-Za-z]?\d+)*[.)])/, '$1<b class="alab">$2</b>')
     .replace(/`([^`\n]{1,120})`/g, '<span class="icode">`$1`</span>');
-  return seg.map(x => { if (x.level !== "low" && x.level !== "medium") return x.text.trim() ? `<span class="segp">${dress(x.text)}</span>` : esc(x.text);
+  return seg.map(x => { if (x.level !== "low" && x.level !== "medium" && !(x.level === "high" && x.ref)) return x.text.trim() ? `<span class="segp">${dress(x.text)}</span>` : esc(x.text);
     const [, lead, body, tail] = x.text.match(/^(\s*)([\s\S]*?)(\s*)$/);   // the mark covers the words, not the spaces around them
     return `${esc(lead)}<span class="cseg ${x.level}${x.q !== undefined ? " partly" : ""}" tabindex="0" data-why="${esc(x.why || "")}" data-ref="${esc(x.ref || "")}">${dress(body)}</span>${esc(tail)}`; }).join("");
+}
+// What the level rests on, so it is as granular as the checks (Dec 1: "high/medium/low isn't very granular").
+// Counts, not a percentage: nothing calibrates a percentage.
+function confWhy(f) {
+  const cl = f.claims || [], n = k => cl.filter(c => c.outcome === k).length;
+  const ok = n("confirmed") + n("revised"), bits = [];
+  if (cl.length) bits.push(f.verified ? `${ok}/${cl.length} claims confirmed${n("revised") ? ` (${n("revised")} corrected)` : ""}` : `${cl.length} claims not checked`);
+  (f.counts?.partly_list || []).forEach(q => bits.push(`Q${q.where || "?"} ${q.answered === "no" ? "not answered" : "partly answered"}`));
+  (f.confidence_why || []).filter(w => !/question|claim|not checked by the reviewer/i.test(w)).forEach(w => bits.push(w));
+  return bits.length ? `<span class="confwhy">${bits.map(esc).join(" · ")}</span>` : "";
 }
 function segCounts(f) {
   // Same rules as the badge (bin/architect.py counts): what keeps the answer from high is always named here.
@@ -2095,6 +2137,12 @@ function segCounts(f) {
           c.medium && `<button class="segc medium" data-seg-jump="medium">${c.medium} from Slack or ledger</button>`,
           c.partly && `<button class="segc low" data-seg-jump="partly">${c.partly} question${c.partly > 1 ? "s" : ""} partly answered</button>`].filter(Boolean).join("");
 }
+// Questions not fully answered, listed under the answer header instead of behind a popover (UX review, Nov 27).
+function partlyList(f) {
+  const qs = f.counts?.partly_list || [];   // one row per client question number (architect.py counts)
+  if (!qs.length) return "";
+  return `<ul class="plist">${qs.map(q => `<li>${q.where ? `<button class="qlab" data-goto="${esc(q.where)}">${esc(q.where)}</button>` : ""}${esc(q.q)}${q.answered === "no" ? ` <span class="tag warn">not answered</span>` : ""}${(q.parts || []).length ? `<div class="muted">Also: ${q.parts.map(esc).join("; ")}</div>` : ""}</li>`).join("")}</ul>`;
+}
 function archTurn(t, n) {
   const f = t.final, claims = f?.claims || [], tally = ["confirmed", "revised", "refuted", "unsupported"].map(k => [k, claims.filter(c => c.outcome === k).length]).filter(x => x[1]);
   const src = c => (c.sources || []).map(x => `<div class="src"><b>${esc(x.label || "")}</b> <span class="mono">${esc(x.ref || "")}</span>${x.date ? ` · ${esc(x.date)}` : ""}${x.quote ? `<div class="quote">“${esc(x.quote)}”</div>` : ""}</div>`).join("");
@@ -2103,9 +2151,11 @@ function archTurn(t, n) {
     ${t.auto_tighten ? "" : `<div class="msg me"><div class="bubble">${t.kind === "revise" ? `<div class="who">Change requested</div>` : ""}<div class="text">${esc(t.question)}</div>${(t.images || []).length ? `<div class="imgstrip">${t.images.map(n => `<a href="${imgUrl(n)}" target="_blank" rel="noopener" class="imgthumb"><img src="${imgUrl(n)}" alt="Image sent with the question"></a>`).join("")}</div>` : ""}</div></div>`}
     ${t.pending ? "" : t.error && !f ? `<div class="rec"><div class="txt" style="color:var(--bad)">${esc(firstSentence(t.error, 300))}</div>${n === state.arch.q.turns.length - 1 ? `<button class="btn sm" data-arch-retry>${icon("undo")}Retry</button>` : ""}</div>` : f ? `
     <div class="card acard">
-      <div class="chead"><span class="k">Answer</span>${f.confidence ? `<span class="tag ${CONF[f.confidence] || ""}">${esc(f.confidence)} confidence</span>` : ""}
+      <div class="chead"><span class="k">Answer</span>${f.confidence ? `<span class="tag ${CONF[f.confidence] || ""}">${esc(f.confidence)} confidence</span>${confWhy(f)}` : ""}
         ${segCounts(f)}<span class="grow"></span>
+        <button class="btn ghost sm" data-arch-copy="${n}" title="Copy answer">${icon("copy")}Copy</button>
         <button class="btn ghost sm" data-arch-modify="${n}">${icon("pen")}Modify</button></div>
+      ${partlyList(f)}
       <div class="cbody"><div class="ans plain">${segHtml(f)}</div>
         ${t.sent ? `<details class="sent"><summary class="soft">What you sent</summary><div class="ans plain">${esc(t.sent.text)}</div></details>` : ""}
         ${f.kind === "message" ? `<details class="hood" ${(f.check_before_sending || []).length || (f.code_flags || []).length ? "open" : ""}><summary>Notes and checks${(f.check_before_sending || []).length + (f.code_flags || []).length ? ` · <span class="flagc">${(f.check_before_sending || []).length + (f.code_flags || []).length} to check</span>` : ""}</summary>
@@ -2157,21 +2207,28 @@ async function renderArchQ() {
   const r = await fetch("/api/architect/" + state.arch.id);
   if (!r.ok) { state.arch.id = null; return renderArchHome(); }
   const q = await r.json(), prev = state.arch.q, A = state.arch; state.arch.q = q;
+  refreshArchList();
   if ($("arch-turns") && prev?.id === q.id && prev.busy && q.busy && prev.turns.length === q.turns.length) { $("arch-live").innerHTML = archLive(q); return; }
-  const draft = $("arch-f")?.value || "";
-  $("detail").innerHTML = `<div class="page" id="arch-page" style="max-width:900px">
-    <div class="ltop"><button class="btn ghost sm" data-arch-back title="Back (Esc)">${icon("undo")}Solution Architect</button><span class="grow"></span>${q.context ? `<span class="muted">${esc(q.context)}</span>` : ""}
+  // Unchanged: leave the page alone. Each rebuild dropped a text selection and the click that had just focused the
+  // box, so copying was awkward and a quick first click didn't take (Dec 1).
+  const key = JSON.stringify(q);
+  if ($("arch-turns") && A.key === key) return;
+  A.key = key;
+  const box = $("arch-f"), draft = box?.value || "", had = box && document.activeElement === box, [s0, s1] = box ? [box.selectionStart, box.selectionEnd] : [0, 0];
+  $("detail").innerHTML = `<div class="page" id="arch-page" style="max-width:720px">
+    <div class="ltop"><span class="grow"></span>${q.context ? `<span class="muted">${esc(q.context)}</span>` : ""}
       <button class="iconbtn" data-arch-fb="up" title="Good answer">${icon("up")}</button><button class="iconbtn" data-arch-fb="down" title="Not good">${icon("down")}</button>
 </div>
     <div id="arch-turns">${q.turns.map((t, n, all) => all[n + 1]?.auto_tighten && !all[n + 1].pending ? "" : archTurn(t, n)).join("")}</div>
     <div id="arch-live">${archLive(q)}</div>
     ${q.busy ? "" : `<div class="bar"><button class="btn ghost sm" data-arch-archive>${icon("archive")}Archive</button></div>`}
     ${(q.feedback || []).length ? `<div class="fblist">${q.feedback.map(f => `<div class="fbitem">${f.rating ? icon(f.rating) : ""}${(f.tags || []).map(g => `<span class="tag">${esc(g)}</span>`).join("")}${f.note ? `<span>${esc(f.note)}</span>` : ""}</div>`).join("")}</div>` : ""}
-    <div class="askbox"><textarea id="arch-f" rows="2" placeholder="Follow-up question" ${q.busy ? "disabled" : ""}>${esc(draft)}</textarea>
+    <div class="askbox"><textarea id="arch-f" rows="2" placeholder="${q.busy ? "Follow-up question (Ask unlocks when this run finishes)" : "Follow-up question"}">${esc(draft)}</textarea>
       <div class="bar"><span class="grow"></span><div class="seg"><button class="${A.depth === "quick" ? "on" : ""}" data-arch-depth="quick">Quick</button><button class="${A.depth === "exhaustive" ? "on" : ""}" data-arch-depth="exhaustive">Exhaustive</button><button class="${A.depth === "message" ? "on" : ""}" data-arch-depth="message" title="Draft a message">Message</button></div>
         ${q.turns.some(t => t.final) ? `<button class="btn ghost sm" data-arch-sent ${q.busy ? "disabled" : ""} >${icon("check")}What I sent</button>` : ""}
         <button class="btn primary sm" data-arch-follow ${q.busy ? "disabled" : ""}>${icon("send")}Ask</button></div></div>
   </div>`;
+  if (had) { const b = $("arch-f"); b.focus(); b.setSelectionRange(s0, s1); }
 }
 async function archPost(id, body) {
   const r = await fetch("/api/architect" + (id ? "/" + id : ""), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -2188,7 +2245,7 @@ document.addEventListener("click", async e => {
   }
   if ((el = q("[data-arch]"))) { state.arch.id = el.dataset.arch; state.arch.q = null; return renderArchQ(); }
   if (q("[data-arch-retry]")) { if (await archPost(state.arch.id, { action: "retry" })) { state.arch.q = null; renderArchQ(); toast(icon("undo") + "Running again"); } return; }
-  if (q("[data-arch-back]")) { state.arch.id = null; return renderArchHome(); }
+  if (q("[data-arch-back]") || q("[data-arch-new]")) { state.arch.id = null; return renderArchHome(); }
   if (q("[data-arch-sent]")) { const text = $("arch-f").value.trim(); if (!text) return $("arch-f").focus(); if (await archPost(state.arch.id, { action: "sent", text })) { $("arch-f").value = ""; state.arch.q = null; renderArchQ(); toast(icon("check") + "Saved. It learns from the difference"); } return; }
   if (q("[data-arch-follow]")) { const text = $("arch-f").value.trim(); if (!text) return; if (await archPost(state.arch.id, { action: "followup", text, depth: state.arch.depth, images: takeImgs("arch-f") })) { $("arch-f").value = ""; state.arch.q = null; renderArchQ(); } return; }
   if ((el = q("[data-arch-modify]"))) {
@@ -2204,9 +2261,11 @@ document.addEventListener("click", async e => {
   if (q("[data-arch-archive]")) { if (confirm("Archive this question?")) { await archPost(state.arch.id, { action: "archive" }); state.arch.id = null; renderArchHome(); } }
 });
 document.addEventListener("keydown", e => {
-  if ((e.target.id === "arch-q" || e.target.id === "arch-f") && e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); document.querySelector(e.target.id === "arch-q" ? "[data-arch-ask]" : "[data-arch-follow]")?.click(); }
+  // The client box sends too (Dec 2: Enter there did nothing); Cmd/Ctrl+Enter sends from either box.
+  if (e.target.id === "arch-ctx" && e.key === "Enter" && !e.isComposing) { e.preventDefault(); return document.querySelector("[data-arch-ask]")?.click(); }
+  if ((e.target.id === "arch-q" || e.target.id === "arch-f") && e.key === "Enter" && (!e.shiftKey || e.metaKey || e.ctrlKey) && !e.isComposing) { e.preventDefault(); document.querySelector(e.target.id === "arch-q" ? "[data-arch-ask]" : "[data-arch-follow]")?.click(); }
 }, true);
-setInterval(() => { if (state.view !== "architect") return; if (state.arch.id && state.arch.q?.busy) renderArchQ(); else if (!state.arch.id && !isText() && document.querySelector(".arow .dots")) renderArchHome(); }, 2000);
+setInterval(() => { if (state.view !== "architect") return; if (state.arch.id && state.arch.q?.busy) renderArchQ(); else if (document.querySelector("#list .dots")) refreshArchList(); }, 2000);
 
 /* ---------- usage tracking (local only: log/ui.jsonl, read by the weekly UX review) ---------- */
 const UI_Q = []; let uiVia = "click";
@@ -2489,6 +2548,8 @@ document.addEventListener("click", e => {
   if (q("[data-palette]")) return openPalette();
   if (q("[data-theme-toggle]")) return toggleTheme();
   if ((el = q("[data-step-act]"))) return stepAct(el.dataset.stepAct);
+  if (q("[data-more-toggle]")) { try { localStorage.setItem("jb.moreOpen", moreOpen() ? "0" : "1"); } catch {} return render(); }
+  if (q("[data-later]")) { state.showLater = !state.showLater; return render(); }
   if ((el = q("[data-bulk]"))) return el.dataset.bulk === "clear" ? clearPicks() : bulkAct(el.dataset.bulk);
   if ((el = q("[data-pick]"))) return togglePick(+el.dataset.pick, e.shiftKey);
   if ((el = q("[data-ract]"))) {   // a row's hover action: open that row, then act on it as if from the keyboard
@@ -2519,7 +2580,8 @@ document.addEventListener("keydown", e => {
     if (state.chat) { document.activeElement?.blur(); return setChat(false); }
     // Escape goes back a screen (Solution Architect question, Learn topic). In a box with text, the first Escape only leaves the box.
     const box = document.activeElement; if (box && ["TEXTAREA", "INPUT"].includes(box.tagName) && box.value) return box.blur();
-    const back = document.querySelector("#detail [data-arch-back], #detail [data-lback]"); if (back) { box?.blur(); return back.click(); }
+    if (state.view === "architect" && state.arch.id) { box?.blur(); state.arch.id = null; return renderArchHome(); }
+    const back = document.querySelector("#detail [data-lback]"); if (back) { box?.blur(); return back.click(); }
     return box?.blur();
   }
   if (document.activeElement?.id === "compose" && e.key === "Enter" && !e.shiftKey) { e.preventDefault(); return submitCompose(state.mode === "note" && e.metaKey); }
@@ -2698,13 +2760,8 @@ dedupeTitles(document);
 
 // Click a marked sentence: why it is marked and where it came from. Click the count to jump through them.
 document.addEventListener("click", e => {
-  const tip = $("segtip"), seg = e.target.closest(".ans .cseg"), jump = e.target.closest("[data-seg-jump]"), partly = e.target.closest("[data-partly]");
-  if (partly) {
-    const qs = JSON.parse(partly.dataset.partly || "[]"), r = partly.getBoundingClientRect();
-    tip.innerHTML = `<b>Partly answered</b><ul class="plist2">${qs.map(q => typeof q === "string" ? `<li>${esc(q)}</li>`
-      : `<li>${q.where ? `<button class="qlab" data-goto="${esc(q.where)}">${esc(q.where)}</button>` : ""}${esc(q.q)}${q.answered === "no" ? ` <span class="muted">(not answered)</span>` : ""}</li>`).join("")}</ul>`;
-    tip.classList.add("show"); tip.style.left = Math.min(r.left, innerWidth - 380) + "px"; tip.style.top = (r.bottom + 6) + "px"; return;
-  }
+  if (e.target.closest(".ans") && String(getSelection() || "").length) return;   // selecting to copy, not asking for a source
+  const tip = $("segtip"), seg = e.target.closest(".ans .cseg"), jump = e.target.closest("[data-seg-jump]");
   document.querySelectorAll(".ans .cseg.on").forEach(x => x !== seg && x.classList.remove("on"));
   if (jump) {
     const all = [...document.querySelectorAll(`.ans .cseg.${jump.dataset.segJump}`)]; if (!all.length) return;
