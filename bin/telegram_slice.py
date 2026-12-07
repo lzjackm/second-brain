@@ -48,11 +48,25 @@ def slug(name):
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:60] or "chat"
 
 
-def main(src=None):
-    if not src:
-        cfg_file = ROOT / "config" / "brain.json"   # absent on a fresh install
-        src = (json.loads(cfg_file.read_text()) if cfg_file.exists() else {}).get("telegram_export") or ""
+EXPORT_NAMES = ("Telegram_Export_*", "DataExport_*", "ChatExport_*")
+
+
+def export_dir():
+    """The newest Telegram Desktop export next to the configured one (Dec 1: a fresh export saved under a new dated
+    folder was never picked up, so runs read the Oct 29 copy for a month)."""
+    cfg_file = ROOT / "config" / "brain.json"   # absent on a fresh install
+    src = (json.loads(cfg_file.read_text()) if cfg_file.exists() else {}).get("telegram_export") or ""
     src = Path(src).expanduser() if src else None
+    places = [src.parent] if src else []
+    places.append(Path.home() / "Downloads")
+    found = [d for pl in places if pl.is_dir() for pat in EXPORT_NAMES for d in pl.glob(pat) if (d / "chats").is_dir()]
+    if src and (src / "chats").is_dir():
+        found.append(src)
+    return max(found, key=lambda d: d.stat().st_mtime) if found else None
+
+
+def main(src=None):
+    src = Path(src).expanduser() if src else export_dir()
     if not src or not (src / "chats").is_dir():
         print("no Telegram export configured"); return
     OUT.mkdir(parents=True, exist_ok=True)
@@ -75,5 +89,8 @@ def main(src=None):
     print(f"{len(index)} group chats sliced to {OUT}")
 
 
+if __name__ == "__main__" and sys.argv[1:] == ["--path"]:
+    print(export_dir() or "")
+    sys.exit(0)
 if __name__ == "__main__":
     main(*sys.argv[1:2])

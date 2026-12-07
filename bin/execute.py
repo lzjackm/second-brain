@@ -390,13 +390,109 @@ def do_brain_edit(item, step):
     return "rule added", ""
 
 
+def ledger_corpus(repo):
+    """The ledger as it stands: its files on origin/main and every open PR's diff, for the duplicate check."""
+    corpus = []
+    for f in ("DECISIONS.md", "OPEN-ITEMS.md", "ACTIONS.md"):
+        r = subprocess.run(["git", "show", f"origin/main:{f}"], cwd=repo, capture_output=True, text=True)
+        if r.returncode == 0:
+            corpus.append(("main", r.stdout))
+    for pr in json.loads(gh("pr", "list", "--state", "open", "--json", "number", cwd=repo) or "[]"):
+        d = subprocess.run(["gh", "pr", "diff", str(pr["number"])], cwd=repo, capture_output=True, text=True)
+        if d.returncode == 0:
+            corpus.append((f"PR #{pr['number']}", d.stdout))
+    return corpus
+
+
+def inbox_files(repo):
+    """Fingerprints already proposed: inbox/ on origin/main and in every open PR."""
+    have = set(subprocess.run(["git", "ls-tree", "--name-only", "origin/main", "inbox/"], cwd=repo, capture_output=True,
+                              text=True).stdout.split())
+    for pr in json.loads(gh("pr", "list", "--state", "open", "--json", "files", cwd=repo) or "[]"):
+        have |= {f["path"] for f in pr.get("files") or [] if f["path"].startswith("inbox/")}
+    return {Path(x).stem for x in have}
+
+
+def do_ledger_inbox(steps, repo, corpus):
+    """Proposals from anyone but the decider go to inbox/<fingerprint>.json, one file each, in one PR; the daily ingest is
+    the only writer of ledger rows (Nov 29). Two people proposing from the same source write the same file name, so the
+    second finds it taken."""
+    import ledger_dupes
+    login = (gh("api", "user", "-q", ".login", cwd=repo) or "").strip() or "someone"
+    taken, out, notes = inbox_files(repo), {}, []
+    for s in steps:
+        fp = ledger_dupes.fingerprint(s.get("draft") or "")
+        if fp in taken:
+            notes.append(f"{s['id']}: already proposed (inbox/{fp}.json)")
+            continue
+        out[fp] = {"fingerprint": fp, "row": s.get("draft"), "updates": s.get("updates"), "sources": sorted(ledger_dupes.refs(s.get("draft") or "")),
+                   "evidence": s.get("evidence") or [], "proposed_by": login, "proposed_at": now(), "item": s.get("item_id")}
+    if not out:
+        return "already proposed; nothing to add (" + "; ".join(notes) + ")", None
+    git("fetch", "-q", "origin", cwd=repo)
+    wt = CACHE / "worktrees" / f"inbox-{uuid.uuid4().hex[:8]}"
+    wt.parent.mkdir(parents=True, exist_ok=True)
+    day = datetime.now(identity.TZ)
+    branch = f"inbox/{login}-{day:%Y%m%d}-{uuid.uuid4().hex[:4]}"
+    git("worktree", "add", "-q", "--detach", str(wt), "origin/main", cwd=repo)
+    try:
+        (wt / "inbox").mkdir(exist_ok=True)
+        for fp, rec in out.items():
+            (wt / "inbox" / f"{fp}.json").write_text(json.dumps(rec, indent=1, ensure_ascii=False) + "\n")
+        git("add", "inbox", cwd=wt)
+        git("commit", "-q", "-m", f"Ledger inbox: {len(out)} proposal{'s' if len(out) > 1 else ''} from {login}", cwd=wt)
+        git("push", "-q", "origin", f"HEAD:refs/heads/{branch}", cwd=wt)
+        body = "Proposed ledger rows. The daily ingest folds them into the ledger, checking each against what is there.\n\n" + \
+               "\n".join(f"- `{fp}`: {(r['row'] or '')[:200]}" + (f" (updates {r['updates']})" if r.get("updates") else "") for fp, r in out.items())
+        url = gh("pr", "create", "--base", "main", "--head", branch, "--title", f"Ledger inbox: {len(out)} from {login} {day:%b %-d}",
+                 "--body", body, cwd=repo).strip()
+        subprocess.run(["gh", "pr", "merge", url, "--auto", "--squash"], cwd=repo, capture_output=True)   # once checks pass, if enabled
+        return f"proposed {len(out)} row{'s' if len(out) > 1 else ''} to the ledger inbox" + (f"; {'; '.join(notes)}" if notes else ""), url
+    finally:
+        subprocess.run(["git", "worktree", "remove", "--force", str(wt)], cwd=repo, capture_output=True)
+
+
 def do_ledger(item, steps):
-    """All queued ledger_pr steps for the ledger repo, in one PR."""
+    """All queued ledger_pr steps for the ledger repo. Only someone with write access may propose (bin/ledger_access.py).
+    Each row is checked against the ledger and every open PR first (bin/ledger_dupes.py): a duplicate is skipped and an
+    update is marked with the row it changes. With modules.ledger.inbox on, the decider's own rulings go straight to their
+    rulings PR (the fast path) and everyone else's proposals go to the inbox for the daily ingest (Nov 29)."""
+    import ledger_access
+    import ledger_dupes
     repo = Path(os.path.expanduser(identity.LEDGER_PATH)) if identity.LEDGER_PATH else None
     for s in steps:
         tgt = (s["execute"].get("target") or "").split()[0] if (s["execute"].get("target") or "").strip() else ""
         if not repo or Path(os.path.expanduser(tgt)).resolve() != repo.resolve():
             raise Fail("The target is not the configured ledger repo (modules.ledger)")
+    if not ledger_access.allowed("push"):
+        raise Fail("You don't have write access to the ledger repo")
+    git("fetch", "-q", "origin", cwd=repo)
+    corpus = ledger_corpus(repo)
+    keep, dupes = [], []
+    for s in steps:
+        hit = ledger_dupes.find_duplicate(s.get("draft") or "", corpus)
+        if hit and hit["kind"] == "duplicate":
+            dupes.append(f"{s['id']}: already in {hit['where']} as {hit['row'] or 'a row'} ({hit['why']})")
+            continue
+        if hit:
+            s["updates"] = hit["row"]
+        keep.append(s)
+    if not keep:
+        return "already in the ledger; nothing to add (" + "; ".join(dupes) + ")", None
+    if identity.LEDGER.get("inbox"):
+        mine = [s for s in keep if (s["execute"].get("direct") and identity.OWNER_NAME and identity.OWNER_NAME in (s.get("draft") or ""))]
+        rest = [s for s in keep if s not in mine]
+        results = [do_ledger_inbox(rest, repo, corpus)] if rest else []
+        if mine:
+            results.append(do_ledger_direct(item, mine, repo))
+        note = "; ".join(r[0] for r in results) + (f"; skipped {'; '.join(dupes)}" if dupes else "")
+        return note, next((r[1] for r in results if r[1]), None)
+    result, link = do_ledger_direct(item, keep, repo)
+    return result + (f"; skipped {'; '.join(dupes)}" if dupes else ""), link
+
+
+def do_ledger_direct(item, steps, repo):
+    """The decider's rows straight into their rulings PR (one PR per day)."""
     prs = json.loads(gh("pr", "list", "--author", "@me", "--state", "open", "--json", "number,title,headRefName,files,body,url", cwd=repo))
     ledgerish = [p for p in prs if any(re.match(r"^(DECISIONS|OPEN-ITEMS|ACTIONS)\.md$|^decisions/", f["path"]) for f in p.get("files") or [])]
     rank = lambda p: (0 if "rulings" in p["title"].lower() else 1 if "digest" in p["title"].lower() else 2)

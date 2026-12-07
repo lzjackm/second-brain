@@ -9,9 +9,13 @@ ROOT="${0:A:h:h}"; AREA="$1"; PY=/opt/homebrew/bin/python3
 [[ -x "$ROOT/bin/prefetch-$AREA.sh" ]] && { "$ROOT/bin/prefetch-$AREA.sh" || echo "prefetch-$AREA failed" >&2; }
 LEDGER_AREA=$($PY -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import identity as i; print(i.LEDGER_AREA if i.LEDGER_PATH else "")' "$ROOT/bin")
 [[ "$AREA" == "$LEDGER_AREA" ]] && { "$ROOT/bin/prefetch-ledger.sh" || echo "prefetch-ledger failed" >&2; }
+# Code, ADRs, specs and published docs (state/snapshots/sa/, kept fresh by its own window): drafts on how a product works
+# read these first (P41; Dec 1: drafts skipped them because only the Solution Architect knew they were there).
+[[ "$AREA" == "$LEDGER_AREA" && -x "$ROOT/bin/prefetch-sa.sh" ]] && { "$ROOT/bin/prefetch-sa.sh" > /dev/null || echo "prefetch-sa failed" >&2; }
 $PY -I "$ROOT/bin/brevity.py" "$AREA" > /dev/null || echo "brevity failed" >&2
 $PY -I "$ROOT/bin/dedupe.py" "$AREA" || true
 $PY -I "$ROOT/bin/reply_gate.py" "$AREA" || true
 $PY -I "$ROOT/bin/pr_gate.py" "$AREA" || true   # no approve or merge steps on PRs the owner opened
 $PY -I "$ROOT/bin/self_task_gate.py" "$AREA" || true   # Claude's own checks go to the fix queue, not the owner
 $PY -I "$ROOT/bin/step_order.py" "$AREA" || true   # waiting steps never come before what they wait on
+$PY -I "$ROOT/bin/waiting_gate.py" "$AREA" || true   # no waiting items with no step left for the owner

@@ -48,9 +48,28 @@ def asks_something(said):
     return bool(REQUEST.search(said or ""))
 
 
+CC = re.compile(r"(?:\+?\bcc\b|\blooping in\b|\bfyi\b)[:\s]*((?:(?:<@[A-Z0-9]+>|@[\w.]+(?: [A-Z][a-z]+)?)[,\s&and]*)+)", re.I)
+
+
+def only_cc(said):
+    """The owner appears in `said` only inside a cc ("CC @Owner Name", "+cc <@U...>", "looping in @owner"): the message
+    is for someone else and the owner was copied (Dec 1: Maestro's relay that cc'd the owner reached Needs me)."""
+    from identity import OWNER_NAMES
+    said = said or ""
+    names = [n for n in OWNER_NAMES if n and n not in ("me",) and len(n) >= 3]
+    hit = lambda t: any(re.search(r"(?<![\w])@?" + re.escape(n) + r"\b", t, re.I) for n in names)
+    ccs = [m.group(0) for m in CC.finditer(said)]
+    if not any(hit(c) for c in ccs):
+        return False
+    rest = CC.sub(" ", said)
+    return not hit(rest)
+
+
 def verdict(ask):
     if not isinstance(ask, dict):
         return None
+    if only_cc(ask.get("said")):
+        return "you were only cc'd; the ask is for someone else"
     if ask.get("answered_by"):
         return "already answered by " + ", ".join(map(str, ask["answered_by"]))[:80]
     if ask.get("after_owner_last") is False:

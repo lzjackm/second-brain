@@ -2,6 +2,22 @@
 
 Releases of the second-brain template. Run `/update-brain` to pull one in.
 
+## v0.5.15 (2026-12-07)
+
+- **Install in one line.** The template is now a Claude Code plugin marketplace. In Claude Code, `/plugin install second-brain --marketplace <owner>/second-brain` installs it; then say "run the Second Brain onboarding". The onboarding skill checks the Mac (Homebrew, Python, GitHub sign-in), downloads the brain, and walks through setup in plain language: it opens the Connectors page, gives the one line for the schedules, and adds your company's extension if you have one. No restart and no file editing.
+- **Company extensions and a shared decision ledger.** `bin/extensions.py` finds `<org>/second-brain-extension` through your own GitHub access and adds what it lists (for example a shared decision ledger) without overwriting your settings. Every run checks your access to the ledger again; losing access turns it off and deletes local copies. Your brain proposes ledger rows as inbox files for the daily ingest, skipping rows already in the ledger or an open PR.
+- **Solution Architect:**
+  - The question list stays beside the open answer, so you switch questions in one click; Esc still returns to a new question.
+  - The confidence badge says what it rests on (claims confirmed, questions partly answered), confirmed sentences open their source on click, and each client question gets one "partly answered" entry.
+  - Read-only live API lookups answer "what is it right now" questions.
+  - Follow-ups see only what you actually sent, and a reference to an unsent reply is flagged.
+  - The follow-up box takes typing while a run works; Enter in the client box sends, and Cmd/Ctrl+Enter sends from the question box.
+  - Answers are held to the length of the replies you send.
+- **Drafts:** a draft built on a source the run didn't read, or on a time nobody quoted, is blocked. A message that only cc's you isn't treated as an ask. Runs read process files, PR exports and docs already on disk instead of saying they couldn't.
+- **Waiting holds only what you wait on.** Other people's steps with nothing left for you close themselves, and far-out snoozes leave Waiting.
+- **Health:** a failing daily input becomes one item with its cause named; fixes only code can make go to the fix queue, and approved fixes never put a reminder on your list.
+- **Reliability:** runs survive the Mac sleeping, the app's sign-in token survives restarts, and the app picks up changes to the answer checker without a restart. Dates show the year when it isn't this year.
+
 ## v0.5.14 (2026-11-29)
 
 - **Draft a message in about a minute.** The Solution Architect has a Message mode for broadcasts and team updates. One run fires every search at once: your DMs with the people you name (your notes and links, with forwarded messages read in their thread), the reference person's past messages, and the decision log, docs, Slack and Drive copies for the facts. It returns the draft, your notes applied or left out with a reason, the facts with their sources, and what to check before sending. Code traces every link in the draft to where the run found it.

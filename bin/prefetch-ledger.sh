@@ -9,6 +9,8 @@ ROOT="${0:A:h:h}"
 PY=/opt/homebrew/bin/python3
 { IFS= read -r -d $'\0' REPO; IFS= read -r -d $'\0' SLUG; IFS= read -r -d $'\0' AREA; } < <($PY -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import identity as i; sys.stdout.write("\0".join([i.LEDGER_PATH, i.LEDGER_REPO, i.LEDGER_AREA]) + "\0")' "$ROOT/bin")
 [[ -n "$REPO" ]] || { echo "no ledger configured"; exit 0; }
+# Only someone GitHub lets read the ledger repo gets it (bin/ledger_access.py, Nov 29); no access also deletes local copies.
+$PY -I "$ROOT/bin/ledger_access.py" check pull >/dev/null || { echo "no access to the ledger repo; ledger module off"; exit 0; }
 REPO=${~REPO}
 OUT="$ROOT/state/snapshots/$AREA"
 # Build the new copy beside the old one and swap it in only when it is whole (Nov 23: runs found DECISIONS.md empty when
@@ -19,7 +21,9 @@ if ! git -C "$REPO" fetch -q origin; then
   echo "ledger fetch failed; keeping the last good copy in $OUT" >&2
   exit 0
 fi
-for f in DECISIONS.md OPEN-ITEMS.md ACTIONS.md README.md; do
+mkdir -p "$NEW/tools"
+# The repo's process notes and checks too (Dec 1: PR follow-ups said they couldn't read PROCESS.md and ledger_check.py).
+for f in DECISIONS.md OPEN-ITEMS.md ACTIONS.md README.md PROCESS.md AGENTS.md tools/ledger_check.py; do
   git -C "$REPO" show "origin/main:$f" > "$NEW/$f" 2>/dev/null || true
 done
 if [[ ! -s "$NEW/DECISIONS.md" ]]; then
@@ -48,3 +52,4 @@ rm -rf "$OUT.old"; [[ -d "$OUT" ]] && mv "$OUT" "$OUT.old"; mv "$NEW" "$OUT"; rm
 trap - EXIT
 $PY -I "$ROOT/bin/pr_watch.py" || echo "pr_watch failed" >&2
 $PY -I "$ROOT/bin/ledger_freshness.py" || echo "ledger_freshness failed" >&2
+$PY -I "$ROOT/bin/run_health.py" || echo "run_health failed" >&2   # failing daily-pull inputs -> fix items, cause named

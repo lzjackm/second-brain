@@ -21,6 +21,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "bin"))
+import identity  # noqa: E402
+import ledger_access  # noqa: E402
 from identity import CFG, TZ  # noqa: E402
 
 OUT = ROOT / "state" / "snapshots" / "sa"
@@ -45,6 +47,11 @@ def main():
     rows = []
     for s in sources:
         repo, ref, dest = os.path.expanduser(s["repo"]), s.get("ref", "origin/main"), s["dest"]
+        # The ledger repo is copied only for someone GitHub lets read it (bin/ledger_access.py, Nov 29).
+        if identity.LEDGER_PATH and Path(repo).resolve() == Path(os.path.expanduser(identity.LEDGER_PATH)).resolve() \
+                and not ledger_access.allowed("pull"):
+            shutil.rmtree(OUT / dest, ignore_errors=True)
+            continue
         if not Path(repo, ".git").exists():
             print(f"warn: {repo} is not a git clone, skipped", file=sys.stderr)
             continue

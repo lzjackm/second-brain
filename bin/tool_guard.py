@@ -49,7 +49,7 @@ BAD_CMD = re.compile(
     r"xxd|launchctl|crontab|sudo|chmod|chown|ln|eval|source|env|printenv|export|cd|pushd|open|nohup|xargs|tee|dd|"
     r"perl|ruby|node|bash|sh|zsh|python3?|/opt/homebrew/bin/python3?|git)(\s|$)"
     r"|--endpoint-url|--endpoint\b|\bENV\b|\$__loc__|input_filename|/dev/tcp|/dev/udp")
-WRAPPED = re.compile(r"(^|[\s;&|(])(\S*/)?bin/(sandbox\.sh\s+python3|gitread\.sh)(?=\s|$)")
+WRAPPED = re.compile(r"(^|[\s;&|(])(\S*/)?bin/(sandbox\.sh\s+python3|gitread\.sh|live_read\.sh)(?=\s|$)")   # live_read: read-only API lookups (Nov 29)
 OK_REDIRECT = re.compile(r"\d?>&\d|&?\d?>\s*/dev/null")
 
 

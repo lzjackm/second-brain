@@ -308,3 +308,22 @@ class MessageMode(unittest.TestCase):
         self.assertTrue(any("not traced" in f for f in architect.message_checks(made_up)))
         dash = dict(ok, draft="Bridging is live — test it now.")
         self.assertTrue(any("em dash" in f for f in architect.message_checks(dash)))
+
+
+class SentExamples(unittest.TestCase):
+    def test_sent_on_a_rewrite_turn_still_guides_the_next_answer(self):
+        # Nov 29: a reply pasted on an answer that had an automatic rewrite was skipped.
+        import tempfile
+        d = Path(tempfile.mkdtemp())
+        saved = architect.ROOT
+        try:
+            architect.ROOT = d
+            (d / "architect").mkdir()
+            (d / "architect" / "a.json").write_text(json.dumps({"id": "a", "turns": [
+                {"question": "1; How long does an order take?"},
+                {"question": "Number the answer", "kind": "revise", "revises": 0, "sent": {"text": "Very fast, FIFO."}}]}))
+            got = architect.sent_examples("other")
+            self.assertIn("Very fast, FIFO.", got)
+            self.assertIn("How long does an order take?", got)
+        finally:
+            architect.ROOT = saved
