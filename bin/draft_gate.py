@@ -193,13 +193,14 @@ def current(item):
 
 
 def gated(item):
-    """The owner send step this gate applies to, or None."""
-    s = current(item)
-    if not s or not is_owner(s.get("owner")) or (s.get("execute") or {}).get("kind") not in SENDS:
-        return None
+    """The owner send step this gate applies to, or None: the first pending owner send step, whether or not it is the
+    current step. Dec 10: a reply to a partner sat as step 2 behind a read step, so the gate never looked at it; the item
+    reached the owner with its Send button showing and a draft that had read no document, and went back for revision
+    only when he finished step 1."""
     if (item.get("created") or "") < GATE_SINCE or (item.get("key") or "").startswith(("own:", "slack-saved:")):
         return None
-    return s
+    return next((s for s in item.get("steps") or [] if s.get("status", "todo") in PENDING and is_owner(s.get("owner"))
+                 and (s.get("execute") or {}).get("kind") in SENDS), None)
 
 
 def sweep(area=None, dry=False):

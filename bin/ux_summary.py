@@ -31,7 +31,7 @@ def main(days=7):
     since = datetime.now(ET) - timedelta(days=days)
     iso = since.isoformat()
     ui = [e for e in jsonl(ROOT / "log" / "ui.jsonl") if e.get("ts", "") >= since.astimezone(ZoneInfo("UTC")).strftime("%Y-%m-%dT%H:%M")]
-    acts = [a for a in jsonl(ROOT / "log" / "actions.jsonl") if a.get("ts", "") >= iso]
+    acts = [a for a in jsonl(ROOT / "log" / "actions.jsonl") if a.get("ts", "") >= iso and not a.get("auto")]
     P = print
     P(f"# App usage, last {days} days\n")
     sessions = [e for e in ui if e["e"] == "session_start"]
@@ -72,5 +72,15 @@ def main(days=7):
     P(f"- Nudges: {sum(1 for a in acts if a['action'] == 'nudge')}; Revise: {sum(1 for a in acts if a['action'] == 'revise_step')}; Agent hand-offs: {sum(1 for a in acts if a['action'] == 'agent_step')}")
 
 
+def deletion_candidates():
+    import automation_stats
+    f = automation_stats.features(30)
+    print("\n## Features not used in 30 days (deletion candidates)\n")
+    print(f"- Unused: {', '.join(f['unused']) or 'none'}")
+    print(f"- Used once or twice: {', '.join(r['feature'] + ' ' + str(r['uses']) for r in f['rarely']) or 'none'}")
+
+
 if __name__ == "__main__":
     main(int(sys.argv[1]) if len(sys.argv) > 1 else 7)
+    sys.path.insert(0, str(ROOT / "bin"))
+    deletion_candidates()

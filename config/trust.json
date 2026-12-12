@@ -1,0 +1,9 @@
+{
+  "_doc": "Earned automatic actions (bin/trust.py). Off until the owner turns them on from the Performance page (the switch lives outside the repo). eligible: kinds that stay with the owner; anything another person reads or receives is never eligible (code enforces it). A kind becomes automatic after min_decisions decisions with min_rate pressed as drafted and the last `recent` in a row; one skip, revise or edit drops it back.",
+  "eligible": ["brain_edit", "approve_fix", "ledger_pr", "slack_draft", "email_draft", "gdoc_create"],
+  "min_decisions": 10,
+  "min_rate": 0.95,
+  "recent": 8,
+  "hold_minutes": 15,
+  "max_per_day": 12
+}

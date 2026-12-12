@@ -87,6 +87,20 @@ class DraftGate(unittest.TestCase):
         self.assertEqual(g.sweep(), set())                       # still failing: no second loop
         self.assertIn(("K18", "block"), [(c["code"], c["level"]) for c in checks.run(got)])
 
+    def test_a_later_send_step_is_gated_before_the_owner_sees_the_item(self):
+        # Dec 10: step 1 was "read the partner's email", step 2 the reply. The gate checked only the current step, so the
+        # reply reached the owner with its Send button and was sent back only once he finished step 1.
+        it = item()
+        read = {"id": "s0", "owner": identity.OWNER, "status": "todo", "text": "Read the email",
+                "execute": {"kind": "none", "url": "https://example.com"}}
+        it["steps"] = [read] + it["steps"]
+        self.assertIs(g.gated(it), it["steps"][1])
+        (g.ITEMS / "x.json").write_text(json.dumps(it))
+        self.assertEqual(g.sweep(), {"main"})                    # back for revision while step 1 is still open
+        got = json.loads((g.ITEMS / "x.json").read_text())
+        self.assertEqual(got["steps"][1]["revisions"][-1]["by"], "draft_gate")
+        self.assertEqual(got["steps"][0]["status"], "todo")
+
     def test_older_items_untouched(self):
         it = item()
         it["created"] = "2026-11-24T10:00:00-05:00"

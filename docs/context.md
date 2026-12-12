@@ -24,7 +24,8 @@ First pipeline run: scout $0.72, director $0.003, decision specialist $0.63, syn
 2. **Prepare in code what code can prepare.** Ledger rows, related items and the rule pack are picked by a script before the agent starts, so the agent spends no turns finding them.
 3. **Pay the startup cost once per job, at its smallest.** Skills off for every run. Jobs that need no connectors run with built-in tools restricted (6.5k instead of 25k per turn).
 4. **Fewer turns.** A complete brief means fewer reads, and fewer reads means fewer turns, each of which re-sends everything.
-5. **Measure per unit of work.** Compare cost per signal or per item handled and quality per job, not cost per run, since runs see different volumes.
+5. **Ask memory, don't read files whole (Dec 11).** Sync runs re-read the same 40 KB item a dozen times (5.6M characters of Read across 40 runs). `bin/memq.py item` returns an item at about a tenth of the size, `search` returns path:line hits, and one `state/batch/` script replaces a string of single lookups (`prompts/_memory.md`). Compare sync turns and cost per item before and after.
+6. **Measure per unit of work.** Compare cost per signal or per item handled and quality per job, not cost per run, since runs see different volumes.
 
 ## Design
 

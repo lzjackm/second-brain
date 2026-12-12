@@ -55,6 +55,8 @@ def new_actions(cursor):
             t = ts(d["ts"])
         except (ValueError, KeyError):
             continue
+        if d.get("auto"):
+            continue     # bin/trust.py's automatic presses are not the owner's decisions: nothing to learn from them
         if cursor is None or t > cursor:
             rows.append((t, d))
     rows.sort(key=lambda r: r[0])

@@ -43,8 +43,17 @@ See `queue/SCHEMA.md`. One file per item. Reuse an open item with the same `key`
 
 `brain/`, `leads/`, `config/brain.json`, `queue/items/`, `learn/`, `logs/`, `state/` and `agents/` are yours; template updates never touch them. Everything else comes from the template and is replaced by `/update-brain`. Change behavior through your brain and config, not by editing template files, so updates merge cleanly.
 
+## Memory (look things up, don't read whole files)
+`state/memory.db` (built by `bin/memory_db.py` on every prefetch, and by `bin/memq.py` when older than 3 hours) indexes
+every queue item, step and history event, the owner's actions, and the snapshots, synopses, knowledge and codex pages.
+Runs query it with `bin/sandbox.sh python3 bin/memq.py item|search|sql ...`, or batch several lookups in one script
+under `state/batch/` that imports `bin/brainapi.py` (`prompts/_memory.md`, added to the jobs in `config/context.json`
+`memory_jobs`). It opens read-only, SELECT only, through views limited to the scopes the owner can read now (the shared
+ledger only with access). Brain rules and knowledge stay files: they are judgment, loaded whole.
+
 ## Security model
 - **Presses are the only trigger.** The app records each press (bin/press.py, outside the repo); the executor (bin/execute.py, plain code) runs a queued step only when the press matches its target and draft exactly.
+- **Earned automatic presses (bin/trust.py), off until the owner turns them on** (Performance page; the switch lives outside the repo). Only kinds that stay with the owner can earn it (`config/trust.json`; code refuses Slack sends, PR actions, shared docs, invites); a kind earns it from the owner's own record (10+ decisions, 95% pressed as drafted, the last 8 in a row) and one skip, revise or edit takes it away. The sweep presses through the app's own `act()`, so every check and gate still applies; the HTTP route strips `auto`, so nothing outside the app process can press automatically. Each one notifies the owner, and automatic presses never count toward trust or the learning loop.
 - **Every run passes bin/tool_guard.py**: no secret files, no network shell commands, no git config tricks, no web fetches that could carry data out, no connector writes. The executor's single connector call gets the pressed arguments from the guard, never from a model.
 - **Python runs in bin/sandbox.sh** (no home folder outside ~/Projects, no Keychain); git runs through bin/gitread.sh (read only).
 - **The app** requires a per-launch token, its own origin and JSON on every API call; ids are checked before they become paths.

@@ -72,6 +72,7 @@ One file per item: `queue/items/<id>.json`. An item is a path to done: a short l
 | `execute.direct` | On a `ledger_pr` step, `true` only when the owner is the one who decided (their own ruling): it goes straight to their rulings PR. Every other proposal goes to the ledger's inbox for the daily ingest when `modules.ledger.inbox` is on. Before anything is submitted, code skips rows already in the ledger or an open PR and marks updates with the row they change (bin/ledger_dupes.py), and only someone with write access to the ledger repo may propose (bin/ledger_access.py). |
 | `basis` | Not shown in the app; Ask and the agent chat use it. Object, not a string: `{"read": [...], "not_read": [...], "assumed": [...]}`: sources actually opened, relevant but not opened, and claims with no source. Names, not sentences, under 8 words each; at most 6 read, 3 not read, 3 assumed (S16). Shown in Details; Ask uses it |
 | `done_at`, `done_by`, `result`, `error` | Set by the app, executor or lead |
+| `auto_pressed` | Set by the app when bin/trust.py pressed the step on an earned kind; the step shows "Done automatically". Runs never set it |
 | `revise_requested`, `revisions`, `revised_at` | the owner's Revise: each entry has `ts`, `note` (what is wrong), `draft_before`, and `change` (filled by the reviser). The step stays `todo`; its action is blocked until `revised_at` is newer than `revise_requested` |
 
 ## Status (computed by the app, never set by leads except `stale`)

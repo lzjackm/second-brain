@@ -1,5 +1,5 @@
 {
-  "_doc": "Per-job context budget (see docs/context.md). tools: built-in tools only, which also drops connectors; leave empty for jobs that need Slack, Drive, Linear or web. brain: files for the job's rule pack. pinned: core rule IDs copied into every brief.",
+  "_doc": "Per-job context budget (see docs/context.md). tools: built-in tools only, which also drops connectors; leave empty for jobs that need Slack, Drive, Linear or web. brain: files for the job's rule pack. pinned: core rule IDs copied into every brief. memory_jobs: jobs that get prompts/_memory.md (memq and lookup scripts) and the tools to use it.",
   "pinned": [
     "P01",
     "P03",
@@ -86,5 +86,17 @@
         "Write"
       ]
     }
-  }
+  },
+  "memory_jobs": [
+    "lead",
+    "sync",
+    "edit",
+    "revise",
+    "chat",
+    "agent",
+    "scout",
+    "specialist-decision",
+    "specialist-reply",
+    "specialist-review"
+  ]
 }
