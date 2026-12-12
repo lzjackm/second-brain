@@ -2,10 +2,14 @@
 
 Releases of the second-brain template. Run `/update-brain` to pull one in.
 
-## Unreleased (2026-12-11)
+## v0.5.16 (2026-12-11)
 
-Changed: AGENTS.md (1 files), app (2 files), bin (14 files), config (2 files), docs (1 files), prompts (2 files), queue (1 files), tests (4 files).
-- (Describe the user-facing changes here before merging.)
+- **Runs look things up instead of reading whole files.** A run used to Read a queue item or snapshot in full to find one fact, and every turn re-sends what it read. `state/memory.db` indexes every item, step and history event, your actions, and the snapshots, synopses, knowledge and codex pages, and is rebuilt before each run. Runs query it with `bin/memq.py`: `item` returns a compact item at about a tenth of the file's size, `search` returns path and line hits, and `sql` runs read-only queries. It opens read-only, runs SELECT only, and sees only the scopes you can read now, so a shared ledger drops out as soon as you lose access.
+- **Several lookups in one turn.** A run that needs several facts writes one short script under `state/batch/` that imports `bin/brainapi.py` and runs it once in the sandbox, instead of making one tool call per turn.
+- **Automatic actions you earn, off until you turn them on.** On the Performance page, a kind of action that stays with you (brain edits, approved fixes, ledger proposals, drafts in your own Slack or email, new docs) can run without a press after at least 10 decisions on it, 95% of them pressed as drafted and the last 8 in a row. One skip, revise or edit puts it back to manual, and you can keep any kind manual. Slack sends, PR approvals and merges, shared docs and invites always wait for you. Automatic presses go through the same checks as yours, notify you each time, and are left out of your stats and the learning loop.
+- **Who starts the work.** Performance shows, week by week, how many items automations created, how many runs a schedule started, and your presses next to automatic ones. Runs now record whether a schedule or you started them.
+- **Unused features.** Performance lists app controls unused in 30 days, and the weekly UX review weighs removing them.
+- **Drafts:** the draft gate checks every pending send step of yours, not only the current one, so a reply sitting behind a read step is checked before you see it.
 
 ## v0.5.15 (2026-12-07)
 
