@@ -76,6 +76,8 @@ import self_task_gate  # noqa: E402  (Claude's own checks never reach the owner)
 import step_order  # noqa: E402
 import waiting_gate  # noqa: E402
 import draft_gate  # noqa: E402  (a high-stakes draft shows what it read and the owner's position per point)
+import trust  # noqa: E402  (earned automatic actions: bin/trust.py)
+import automation_stats  # noqa: E402  (who starts the work; which features get used)
 import connectors  # noqa: E402  (config/connectors.json: what runs may read)  (Talk: the owner and a step's research agent)
 
 
@@ -279,11 +281,24 @@ def executor_watch():
             self_task_gate.sweep()    # Claude's own checks go to the fix queue (bin/self_task_gate.py)
             step_order.sweep()        # a step that waits on a later one never comes first (bin/step_order.py)
             waiting_gate.sweep()      # Waiting holds only what the owner waits on (bin/waiting_gate.py)
+            trust.sweep(trusted_act, app_url=f"http://127.0.0.1:{PORT}")   # earned kinds, owner switch on (bin/trust.py)
             for a in draft_gate.sweep():   # high-stakes drafts show their thinking first (bin/draft_gate.py)
                 if a and not lock_live(f"revise-{a}"):
                     spawn("revise.sh", a)
         except Exception:
             pass
+
+
+def trusted_act(item_id, body):
+    """bin/trust.py's press: the same act() the owner's click goes through, marked automatic."""
+    return act(item_id, {**body, "auto": "trust"})
+
+
+def trust_view():
+    rows = trust.status()
+    recent = [json.loads(l) for l in (ROOT / "log" / "notify.jsonl").read_text().splitlines()[-400:]
+              if '"kind": "auto"' in l] if (ROOT / "log" / "notify.jsonl").exists() else []
+    return {"enabled": trust.config()["enabled"], "kinds": rows, "recent": recent[-10:]}
 
 
 def slim(item):
@@ -560,6 +575,8 @@ def act(item_id, body):
                 step.update(status="done", done_at=ts, done_by="app", result=res["result"])
             else:
                 step.update(status="queued", queued_at=ts)
+                if body.get("auto"):
+                    step["auto_pressed"] = ts    # pressed by bin/trust.py on an earned kind; shown on the step
                 press.record(item_id, step)   # the executor acts only on a press that matches the step exactly
                 run_executor = True
         elif action == "step_done_elsewhere":
@@ -710,6 +727,7 @@ def act(item_id, body):
         "learned": (body.get("learned") or "").strip() or None,
         "who": body.get("who"), "status_after": item["status"],
         "rating": body.get("rating"), "tags": body.get("tags"),
+        **({"auto": body["auto"]} if body.get("auto") else {}),
         "age_minutes": round((datetime.now(ET) - created).total_seconds() / 60) if created else None,
     }
     entry["made_by"] = (item.get("feedback") or [{}])[-1].get("made_by") if action == "feedback" else ((step or {}).get("made_by") or item.get("made_by"))
@@ -1009,6 +1027,8 @@ def stats():
                 rows.append(json.loads(line))
             except json.JSONDecodeError:
                 pass
+    auto = [r for r in rows if r.get("auto")]
+    rows = [r for r in rows if not r.get("auto")]     # the owner's own actions; automatic presses are counted apart
     done = [r for r in rows if r["action"] == "do_step" and r.get("original_draft")]
     by_area = {}
     for r in rows:
@@ -1035,6 +1055,7 @@ def stats():
         "elsewhere": sum(1 for r in rows if r["action"] in ("done_elsewhere", "step_done_elsewhere")),
         "median_minutes_to_act": ages[len(ages) // 2] if ages else None,
         "by_area": by_area,
+        "auto_7d": sum(1 for r in auto if (r.get("ts") or "") >= (datetime.now(ET) - timedelta(days=7)).isoformat()),
     }
 
 
@@ -1524,6 +1545,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/architect-checks":
             import architect  # noqa: E402  (bin/)
             return self.send(200, architect.check_stats())
+        if path == "/api/trust":
+            return self.send(200, trust_view())
+        if path == "/api/automation":
+            return self.send(200, {"weeks": automation_stats.automation(8), "features": automation_stats.features(30)})
         if path == "/api/stats":
             return self.send(200, stats())
         if path == "/api/synopsis":
@@ -1611,11 +1636,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, {"started": False, "reason": "already running"})
             spawn("run-lead.sh", area)
             return self.send(200, {"started": True})
+        if parts == ["api", "trust"]:
+            b = self.body({})
+            kind = str(b.get("kind") or "")
+            if kind != "_all" and kind not in trust.config()["eligible"]:
+                return self.send(400, {"error": "not an eligible kind"})
+            trust.set_override(kind, bool(b.get("on")))
+            return self.send(200, trust_view())
         if parts == ["api", "items"]:
             code, payload = new_todo(self.body({}))
             return self.send(code, payload)
         if len(parts) == 4 and parts[:2] == ["api", "items"] and parts[3] == "action":
             body = self.body({})
+            body.pop("auto", None)          # only bin/trust.py's sweep, inside this process, presses automatically
             code, payload = act(parts[2], body)
             return self.send(code, payload)
         self.send(404, {"error": "not found"})

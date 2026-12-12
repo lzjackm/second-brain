@@ -16,13 +16,14 @@ import server  # noqa: E402
 
 class NewTodo(unittest.TestCase):
     def setUp(self):
-        self.saved = server.ITEMS, server.spawn
+        self.saved = server.ITEMS, server.spawn, server.lock_live
         server.ITEMS = Path(tempfile.mkdtemp())
         self.spawned = []
         server.spawn = lambda *a: self.spawned.append(a)
+        server.lock_live = lambda name: False   # a real run in progress (state/*.lock) must not change the outcome
 
     def tearDown(self):
-        server.ITEMS, server.spawn = self.saved
+        server.ITEMS, server.spawn, server.lock_live = self.saved
 
     def item(self, iid):
         return json.loads((server.ITEMS / f"{iid}.json").read_text())

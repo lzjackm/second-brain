@@ -19,3 +19,4 @@ $PY -I "$ROOT/bin/pr_gate.py" "$AREA" || true   # no approve or merge steps on P
 $PY -I "$ROOT/bin/self_task_gate.py" "$AREA" || true   # Claude's own checks go to the fix queue, not the owner
 $PY -I "$ROOT/bin/step_order.py" "$AREA" || true   # waiting steps never come before what they wait on
 $PY -I "$ROOT/bin/waiting_gate.py" "$AREA" || true   # no waiting items with no step left for the owner
+$PY -I "$ROOT/bin/memory_db.py" build > /dev/null || echo "memory_db failed" >&2   # state/memory.db for memq and lookup scripts (prompts/_memory.md)

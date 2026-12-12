@@ -1886,6 +1886,12 @@ async function renderStats() {
       ${flags.length ? `<div class="md"><p><strong>Flags ${esc(ops.date)}</strong></p><ul>${flags.map(f => `<li>${esc(f)}</li>`).join("")}</ul></div>` : ""}
       ${ops.suggestion ? `<div class="rec"><div class="txt">${esc(ops.suggestion)}</div></div>` : ""}
       ${shadowBlock(ops.shadow)}
+      <div class="h" style="font-size:16px; margin-top:12px">Automatic actions</div>
+      <div class="md" id="trust">${skelLines(3)}</div>
+      <div class="h" style="font-size:16px; margin-top:12px">Who starts the work</div>
+      <div class="md" id="autoshare">${skelLines(3)}</div>
+      <div class="h" style="font-size:16px; margin-top:12px">Features not used in 30 days</div>
+      <div class="md" id="unused">${skelLines(2)}</div>
       <div class="h" style="font-size:16px; margin-top:12px">Jobs, last 7 days</div>
       
       <div class="md" id="jobs">${skelLines(5)}</div>
@@ -1898,9 +1904,33 @@ async function renderStats() {
     el.innerHTML = `<table><tr><th>Check</th><th>Answers changed</th><th>Edits</th><th>You kept</th></tr>${c.checks.map(x => `<tr><td>${esc(x.check)}</td><td>${x.answers} of ${c.total.answers}</td><td>${x.edits}</td><td>${kept(x)}</td></tr>`).join("")}</table>
       <div class="soft">${c.total.with_sent} with what you sent</div>`;
   });
+  renderTrust();
+  fetch("/api/automation").then(r => r.json()).then(a => {
+    const pct = x => x == null ? "–" : Math.round(x * 100) + "%";
+    const el = $("autoshare"); if (el) el.innerHTML = a.weeks.length ? `<table><tr><th>Week of</th><th>Items from automations</th><th>Runs on a schedule</th><th>Your presses</th><th>Automatic</th></tr>${a.weeks.map(w => `<tr><td>${fmtDate(w.week)}</td><td>${pct(w.items_auto_share)} <span class="soft">(${w.items_auto} of ${w.items_auto + w.items_owner})</span></td><td>${pct(w.runs_schedule_share)} <span class="soft">(${w.runs_schedule} of ${w.runs_schedule + w.runs_owner})</span></td><td>${w.presses_owner}</td><td>${w.presses_auto}</td></tr>`).join("")}</table>` : "<p>No data yet.</p>";
+    const u = $("unused"); if (u) u.innerHTML = a.features.unused.length ? `<p class="soft">Candidates to remove.</p><p>${a.features.unused.map(f => `<code>${esc(f)}</code>`).join(" ")}</p>` : "<p>Everything was used.</p>";
+  }).catch(() => {});
   const j = await (await fetch("/api/jobs")).json();
   $("jobs").innerHTML = j.jobs.length ? `<table><tr><th>Job</th><th>Model</th><th>Runs</th><th>Cost</th><th>Per day</th><th>Per unit</th><th>Turns</th><th>Avg tokens</th><th>Quality</th><th>Judged</th></tr>${j.jobs.map(x => `<tr><td>${esc(x.job)}</td><td>${esc(String(x.model).replace("claude-", ""))}</td><td>${x.runs}</td><td>$${x.cost.toFixed(2)}</td><td>$${x.cost_per_day.toFixed(2)}</td><td>${x.cost_per_unit == null ? "–" : "$" + x.cost_per_unit.toFixed(2)}</td><td>${x.avg_turns ?? "–"}</td><td>${x.avg_tokens ? (x.avg_tokens / 1000).toFixed(0) + "k" : "–"}</td><td>${x.quality == null ? "–" : Math.round(x.quality * 100) + "%"}</td><td>${x.judged}</td></tr>`).join("")}</table><p class="soft">Total: $${j.total_cost.toFixed(2)} over 7 days.</p>` : "<p>No runs logged yet.</p>";
 }
+
+async function renderTrust() {
+  const el = $("trust"); if (!el) return;
+  const t = await (await fetch("/api/trust")).json();
+  const label = { earned: t.enabled ? "Automatic" : "Ready", learning: "Learning", off: "Manual", never: "Always yours" };
+  const rows = Object.entries(t.kinds).filter(([k, v]) => k !== "none" && (v.state !== "never" || v.decisions)).map(([k, v]) =>
+    `<tr><td>${esc(k.replace(/_/g, " "))}</td><td>${v.as_written} of ${v.decisions}</td><td>${label[v.state] || v.state}</td><td class="soft">${esc(v.why)}</td>
+     <td>${v.state === "never" ? "" : `<button class="btn ghost sm" data-trust="${esc(k)}" data-on="${v.state === "off" ? 1 : 0}">${v.state === "off" ? "Allow" : "Keep manual"}</button>`}</td></tr>`).join("");
+  el.innerHTML = `<p class="soft">Actions only you see run themselves after a clean streak.</p>
+    <p><button class="btn ${t.enabled ? "ghost" : ""} sm" data-trust="_all" data-on="${t.enabled ? 0 : 1}">${t.enabled ? "Turn automatic actions off" : "Turn automatic actions on"}</button></p>
+    <table><tr><th>Action</th><th>As drafted</th><th>Now</th><th>Why</th><th></th></tr>${rows}</table>
+    ${t.recent.length ? `<p class="soft">Recent: ${t.recent.map(r => `<a href="#item=${esc(r.item)}">${esc((r.execute_kind || "").replace(/_/g, " "))}</a>`).join(", ")}</p>` : ""}`;
+}
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-trust]"); if (!b) return;
+  await fetch("/api/trust", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: b.dataset.trust, on: b.dataset.on === "1" }) });
+  renderTrust();
+});
 
 /* ---------- learn ---------- */
 state.learn = { slug: null, topic: null, side: "map", ask: false, mastery: false };
@@ -2420,7 +2450,7 @@ function mtgStep(id, x) {
   return `<div class="mtg-step"><div style="display:flex;gap:8px;align-items:center"><span style="flex:1">${esc(x.text)}${x.target ? ` <span class="muted">· ${esc(x.target)}</span>` : ""}</span>
     ${done ? `<span class="tag ${x.status === "done" ? "ok" : ""}">${x.status === "done" ? "Done" : "Skipped"}</span>` : x.status === "queued" ? `<span class="dots"><i></i><i></i><i></i></span><span class="muted">Running</span>`
       : `<button class="btn ghost sm" data-mtg-skip="${esc(k)}">Skip</button><button class="btn primary sm" data-mtg-step="${esc(k)}">${icon(x.kind === "none" ? "check" : "send")}${esc(VERB[x.kind] || "Mark done")}</button>`}</div>
-    ${x.error && !done ? `<div class="inote bad">${esc(x.error)}</div>` : ""}${done && x.result ? `<div class="muted" style="font-size:12px">${esc(x.result)}</div>` : ""}
+    ${x.error && !done ? `<div class="inote bad">${esc(x.error)}</div>` : ""}${done && x.result ? `<div class="muted" style="font-size:12px">${x.auto_pressed ? "Done automatically · " : ""}${esc(x.result)}</div>` : ""}
     ${x.draft && !done ? `<details class="hood"><summary>What it changes</summary>${mtgPreview(x)}</details>` : ""}</div>`;
 }
 async function mtgStepAct(k, action) {

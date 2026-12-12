@@ -109,6 +109,11 @@ for k, v in {"{{OWNER}}": name, "{{OWNER_FIRST}}": c.get("owner_first") or name.
 sys.stdout.write(t)
 PY
 )"
+# Jobs that look things up get the memory section (prompts/_memory.md; config/context.json memory_jobs).
+if python3 -I -c 'import json,sys; sys.exit(0 if sys.argv[2] in json.load(open(sys.argv[1])).get("memory_jobs",[]) else 1)' "$ROOT/config/context.json" "$JOB" 2>/dev/null; then
+  PROMPT_TEXT="$PROMPT_TEXT
+$(cat "$ROOT/prompts/_memory.md")"
+fi
 PROMPT="$PROMPT_TEXT
 
 Attribution: on every queue item, step, idea or report you create or rewrite, set \"made_by\": {\"run\": \"$RUN_ID\", \"job\": \"$JOB\"}."
@@ -175,6 +180,8 @@ rec = {
     "web_searches": (u.get("server_tool_use") or {}).get("web_search_requests", 0),
     "duration_ms": d.get("duration_ms"), "turns": d.get("num_turns"), "error": bool(d.get("is_error")),
     "units": int(units) if units.isdigit() else None,
+    # Who started it: the app sets JB_MANUAL when the owner's click starts a run; launchd schedules don't (bin/automation_stats.py).
+    "trigger": "owner" if __import__("os").environ.get("JB_MANUAL") else "schedule",
 }
 # Tool calls and how much each returned, from the trace, so expensive reads are visible per run.
 try:

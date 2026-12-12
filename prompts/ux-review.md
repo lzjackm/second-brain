@@ -12,6 +12,9 @@ Read `docs/design.md` (the current design system: follow it, and propose changes
 ## Rules
 - Evidence first: every suggestion cites the counts from the brief. No suggestion without data; a quiet week means one line, "nothing to change", and no item.
 - At most 5 suggestions, ranked by how much time or attention they save. Each is small and concrete: what to change, where, and the expected effect.
+- Removing counts as a change. The brief lists controls and views nobody used in 30 days: when one has had a fair chance
+  (it existed for the whole window) and isn't a safety or recovery control someone needs rarely (undo, retry, errors),
+  suggest removing it or folding it into something used. Smaller is better.
 - Never edit the app or anything else. Only write the one queue item below.
 
 ## Output

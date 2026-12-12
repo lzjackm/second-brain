@@ -2,6 +2,11 @@
 
 Releases of the second-brain template. Run `/update-brain` to pull one in.
 
+## Unreleased (2026-12-11)
+
+Changed: AGENTS.md (1 files), app (2 files), bin (14 files), config (2 files), docs (1 files), prompts (2 files), queue (1 files), tests (4 files).
+- (Describe the user-facing changes here before merging.)
+
 ## v0.5.15 (2026-12-07)
 
 - **Install in one line.** The template is now a Claude Code plugin marketplace. In Claude Code, `/plugin install second-brain --marketplace <owner>/second-brain` installs it; then say "run the Second Brain onboarding". The onboarding skill checks the Mac (Homebrew, Python, GitHub sign-in), downloads the brain, and walks through setup in plain language: it opens the Connectors page, gives the one line for the schedules, and adds your company's extension if you have one. No restart and no file editing.

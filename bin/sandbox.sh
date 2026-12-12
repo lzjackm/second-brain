@@ -20,4 +20,6 @@ PROFILE="(version 1)
 (deny network*)
 (allow network* (local unix))
 (deny mach-lookup (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd.xpc\"))"
+# Lookup scripts import bin/brainapi.py (read-only memory, files and git helpers).
+export PYTHONPATH="$ROOT/bin"
 exec /usr/bin/sandbox-exec -p "$PROFILE" "$PY" "$@"

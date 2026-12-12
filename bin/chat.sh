@@ -15,6 +15,7 @@ ALLOWED=(
   "Read" "Glob" "Grep" "WebSearch"
   "Edit($R/queue/items/**)"
   "Bash(python3 bin/figma_read.py:*)" "Bash(jq:*)" "Bash(ls:*)"
+  "Bash(bin/sandbox.sh python3:*)" "Write($R/state/batch/**)" "Edit($R/state/batch/**)"
   ${(f)"$(/opt/homebrew/bin/python3 -I "$ROOT/bin/connectors.py" tools)"}
 )
 /opt/homebrew/bin/python3 -I "$ROOT/bin/knowledge.py" "$ROOT/queue/items/$ITEM.json" >> "$TMP"  # The owner's positions on this item's topics
