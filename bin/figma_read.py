@@ -20,6 +20,9 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from identity import SLUG  # noqa: E402  (Keychain service name; was referenced but never imported)
+
 API = "https://api.figma.com/v1"
 
 

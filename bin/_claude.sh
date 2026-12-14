@@ -20,12 +20,16 @@ echo $$ > "$LOCK/pid"
 trap 'rm -rf "$LOCK"' EXIT
 source "$ROOT/bin/_env.zsh"   # PATH and CLAUDE, wherever Claude Code is installed
 TS=$(TZ=America/New_York date +%Y%m%d-%H%M)
-LOG="$ROOT/logs/$NAME-$TS.log"
+LOG="$ROOT/logs/$NAME-$TS-$$.log"   # the pid keeps two runs started in one minute apart (Dec 11 review)
 echo "$LOG" > "$ROOT/state/$NAME.current"   # the live trace, for the Talk panel and run views
 RUN_ID="$NAME-$TS-$$"
 JOB="$NAME"; for a in "$ROOT"/leads/*.md(N); do JOB="${JOB%%-${a:t:r}*}"; done; JOB="${JOB%-20*}"   # lead-<area> -> lead, agent-<item> -> agent
-[[ "$NAME" == agent-* ]] && JOB="agent"; [[ "$NAME" == execcall-* ]] && JOB="execcall"; [[ "$NAME" == execedit-* ]] && JOB="execedit"; [[ "$NAME" == execledger-* ]] && JOB="execledger"; [[ "$NAME" == chat-* ]] && JOB="chat"; [[ "$NAME" == learn-* ]] && JOB="learn"; [[ "$NAME" == architect-verify-* ]] && JOB="architect-verify"; [[ "$NAME" == architect-* && "$NAME" != architect-verify-* ]] && JOB="architect"
-MODEL=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2],"") or "")' "$ROOT/config/models.json" "$JOB" 2>/dev/null || true)
+[[ "$NAME" == agent-* ]] && JOB="agent"; [[ "$NAME" == execcall-* ]] && JOB="execcall"; [[ "$NAME" == execedit-* ]] && JOB="execedit"; [[ "$NAME" == execledger-* ]] && JOB="execledger"; [[ "$NAME" == chat-* ]] && JOB="chat"; [[ "$NAME" == learn-* ]] && JOB="learn"; [[ "$NAME" == architect-verify-* ]] && JOB="architect-verify"; [[ "$NAME" == architect-* && "$NAME" != architect-verify-* ]] && JOB="architect-write"
+# The Solution Architect's research lanes are their own jobs, so the Jobs table shows research apart from writing
+# (Dec 11 review: research was about 65% of its spend, hidden under one "architect" row).
+[[ "$NAME" == architect-lane-docs* ]] && JOB="architect-docs"; [[ "$NAME" == architect-lane-live* ]] && JOB="architect-live"
+[[ "$NAME" == architect-lane-* && "$JOB" == architect-write ]] && JOB="architect-research"
+MODEL=$(python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1])); j=sys.argv[2]; print(m.get(j) or (m.get("architect","") if j.startswith("architect-") and j != "architect-verify" else "") or "")' "$ROOT/config/models.json" "$JOB" 2>/dev/null || true)
 MODEL_ARGS=(); [[ -n "$MODEL" ]] && MODEL_ARGS=(--model "$MODEL")
 # Context budget (docs/context.md): skills off for every run; built-in tools restricted for jobs that need no connectors.
 TOOLS=$(python3 -I -c 'import json,sys; j=json.load(open(sys.argv[1]))["jobs"].get(sys.argv[2],{}); print(",".join(j.get("tools",[])))' "$ROOT/config/context.json" "$JOB" 2>/dev/null || true)
@@ -119,7 +123,7 @@ PROMPT="$PROMPT_TEXT
 Attribution: on every queue item, step, idea or report you create or rewrite, set \"made_by\": {\"run\": \"$RUN_ID\", \"job\": \"$JOB\"}."
 # Hard time limit per job: a run stuck on a dead network call (common after sleep) is killed, not left holding its lock.
 case "$JOB" in
-  lead|scout|agent|architect) LIMIT=40 ;;
+  lead|scout|agent|architect|architect-write|architect-research|architect-docs|architect-live) LIMIT=40 ;;   # renamed jobs keep 40 (Dec 11 split review)
   architect-verify) LIMIT=25 ;;
   sync|execute|distill|specialist-*) LIMIT=20 ;;
   *) LIMIT=12 ;;
@@ -181,7 +185,7 @@ rec = {
     "duration_ms": d.get("duration_ms"), "turns": d.get("num_turns"), "error": bool(d.get("is_error")),
     "units": int(units) if units.isdigit() else None,
     # Who started it: the app sets JB_MANUAL when the owner's click starts a run; launchd schedules don't (bin/automation_stats.py).
-    "trigger": "owner" if __import__("os").environ.get("JB_MANUAL") else "schedule",
+    "trigger": __import__("os").environ.get("JB_TRIGGER") or ("owner" if __import__("os").environ.get("JB_MANUAL") else "schedule"),
 }
 # Tool calls and how much each returned, from the trace, so expensive reads are visible per run.
 try:
@@ -258,3 +262,13 @@ if [[ -f "$LOG.noconn" ]]; then
   alert "$NAME failed twice" "Slack, Drive or Linear tools didn't load in the run. Check claude.ai connectors."
 fi
 tail -1 "$LOG"
+# Exit non-zero when the model run failed (usage.jsonl `error`), so callers that chain runs stop instead of reading a
+# failed run's leftovers as its output (Dec 11 review: errors were recorded but the wrapper always exited 0).
+RUN_ERR=$(/opt/homebrew/bin/python3 -I -c 'import json,sys
+for l in reversed(open(sys.argv[1]).read().splitlines()):
+    r = json.loads(l)
+    if r.get("run") == sys.argv[2]:
+        print(1 if r.get("error") else 0); break
+else:
+    print(0)' "$ROOT/log/usage.jsonl" "$RUN_ID" 2>/dev/null || echo 0)
+exit $RUN_ERR

@@ -17,6 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "bin"))
+import qstore  # noqa: E402
 from identity import TZ, is_owner  # noqa: E402
 import fixes  # noqa: E402
 
@@ -59,7 +60,7 @@ def sweep(area=None, dry=False):
     ts = datetime.now(TZ).isoformat(timespec="seconds")
     for f in sorted(ITEMS.glob("*.json")):
         try:
-            it = json.loads(f.read_text())
+            it, _tok = qstore.load(f)   # compare-and-swap below (bin/qstore.py)
         except (OSError, json.JSONDecodeError):
             continue
         if it.get("status") not in LIVE or (area and it.get("area") != area) or not claude_work(it):
@@ -72,7 +73,7 @@ def sweep(area=None, dry=False):
         it["status"] = "done"
         it.setdefault("history", []).append({"ts": ts, "by": "self_task_gate",
                                              "event": "moved to the Claude Code fix queue: Claude's own work, not the owner's"})
-        f.write_text(json.dumps(it, indent=1, ensure_ascii=False))
+        qstore.save(f, it, _tok, indent=1)   # skipped if the item changed meanwhile; next pass retries
 
 
 if __name__ == "__main__":

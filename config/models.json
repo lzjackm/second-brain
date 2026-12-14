@@ -10,5 +10,6 @@
   "learn": "claude-sonnet-5-5",
   "calendar": "claude-sonnet-5-5",
   "execcall": "haiku",
-  "source-snapshot": "claude-sonnet-5-5"
+  "source-snapshot": "claude-sonnet-5-5",
+  "sync-check": "haiku"
 }

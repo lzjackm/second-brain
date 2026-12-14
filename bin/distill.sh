@@ -10,5 +10,6 @@ set +e; /opt/homebrew/bin/python3 -I "$ROOT/bin/distill_prep.py" prepare; RC=$?;
 (( RC != 0 )) && exit $RC
 "$ROOT/bin/_claude.sh" distill "$ROOT/prompts/distill.md" \
   --allowedTools "Read" "Glob" "Grep" "Bash(date:*)" "Bash(jq:*)" \
-  "Edit($R/queue/**)" "Write($R/queue/**)" "Bash(cat:*)" "Bash(wc:*)" || true
-/opt/homebrew/bin/python3 -I "$ROOT/bin/distill_prep.py" commit "$(cat "$ROOT/state/distill.current")"
+  "Edit($R/queue/**)" "Write($R/queue/**)" "Bash(cat:*)" "Bash(wc:*)" && OK=1 || OK=0
+# Advance the cursor only after a successful run, so a failed one re-reads the same actions next time (Dec 11 review)
+(( OK )) && /opt/homebrew/bin/python3 -I "$ROOT/bin/distill_prep.py" commit "$(cat "$ROOT/state/distill.current")" || echo "distill failed; cursor kept" >&2

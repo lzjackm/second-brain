@@ -55,15 +55,24 @@ def main(dry=False, force=False):
     if last and now - last < timedelta(days=cfg["every_days"]) and not force:
         print(f"last check-in {last:%a %b %d}; next due in {cfg['every_days']} days")
         return
-    prefixes = tuple(h["key_prefix"] for h in cfg["handovers"])
+    # A handover is temporary: each has an `until` date, after which it stops producing check-ins (Dec 11: the owner
+    # asked on Dec 2 to stop, and three empty check-ins followed because other waiting work kept the series alive).
+    active = [h for h in cfg["handovers"] if not h.get("until") or now.date().isoformat() <= h["until"]]
+    if not active:
+        print("no active handover; check-ins ended")
+        return
+    prefixes = tuple(h["key_prefix"] for h in active)
     handed = [it for _, it in items if it.get("key", "").startswith(prefixes) and it.get("status") not in CLOSED]
+    if not handed:
+        print("nothing handed over is still open; no check-in")   # in-flight work alone doesn't justify one
+        return
     flight = [it for _, it in items if it.get("area") == identity.LEDGER_AREA and it.get("status") in ("waiting", "working")
               and not it.get("key", "").startswith(prefixes + (KEY,))]
     if not handed and not flight:
         print("nothing handed over or in flight")
         return
     head = "| Item | Next step | Since it moved | Due |\n|---|---|---|---|"
-    names = ", ".join(h["from"] for h in cfg["handovers"])
+    names = ", ".join(h["from"] for h in active)
     report = [f"# Handover check-in, {now:%a %b %d}", "",
               f"## Handed over by {names} ({len(handed)} open)", "", head, *[row(i, now) for i in sorted(handed, key=lambda i: i.get('due') or '9')], "",
               f"## Other items in flight ({len(flight)})", "", head, *[row(i, now) for i in sorted(flight, key=lambda i: i.get('due') or '9')], "",

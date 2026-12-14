@@ -72,7 +72,7 @@ class Attachments(unittest.TestCase):
     def test_docx_redline_text_extracted_in_sandbox(self):
         import subprocess
         import zipfile
-        d = ROOT / "state" / "test-extract"
+        d = ROOT / "state" / "scratch" / "test-extract"   # sandboxed code writes only to scratch folders
         d.mkdir(parents=True, exist_ok=True)
         f = d / "r.docx"
         w = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'

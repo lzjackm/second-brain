@@ -9,7 +9,7 @@ questions from it, so a run pulls the rows it needs instead of whole files.
 Tables
 - items: one row per queue item (open and closed), with its current step.
 - steps: every step of every item: owner, status, kind, text, draft, result.
-- events: item history, the owner's actions (presses, edits, skips, notes) and run usage, one timeline.
+- events: item history and the owner's actions (presses, edits, skips, notes), one timeline.
 - docs + docs_fts: text chunks (full-text search) from queue items, snapshots (ledger, docs and code, Drive,
   Telegram), synopses, knowledge files and codex pages.
 
@@ -34,22 +34,43 @@ DB = ROOT / "state" / "memory.db"
 ITEMS = ROOT / "queue" / "items"
 SNAP = ROOT / "state" / "snapshots"
 CHUNK = 1800
-TEXT_EXT = {".md", ".txt", ".csv", ".yaml", ".yml", ".sql", ".rs", ".ts", ".py", ".sol", ".go", ".json"}
-MAX_FILE = 400_000           # bigger files are generated data, not something to search in prose
+TEXT_EXT = {".md", ".mdx", ".txt", ".csv", ".yaml", ".yml", ".sql", ".rs", ".ts", ".py", ".sol", ".go", ".json"}
+MAX_FILE = 2_000_000         # bigger files are generated data (product docs reach ~450 KB), not prose to search
+
+
+def ledger_repo():
+    """owner/name of the configured ledger repo, or None."""
+    url = (identity.LEDGER or {}).get("url") or ""
+    return "/".join(url.rstrip("/").split("/")[-2:]) or None
 
 
 def ledger_readable():
-    """The cached GitHub answer only: no network here (runs call memq inside the sandbox)."""
+    """The cached GitHub answer only (no network: runs call memq inside the sandbox). Fails closed: no cache, a cache for
+    another repo, or an unreadable one all mean no ledger rows."""
     if not identity.LEDGER_PATH:
         return False
     try:
         c = json.loads((ROOT / "state" / "ledger-access.json").read_text())
     except (OSError, ValueError):
-        return True              # no answer cached yet: the snapshot exists only if prefetch could read the ledger
-    perms = c.get("perms") if isinstance(c, dict) else None
-    if isinstance(perms, dict):
-        return bool(perms.get("pull"))
-    return bool(c.get("pull", True)) if isinstance(c, dict) else True
+        return False
+    if not isinstance(c, dict) or not isinstance(c.get("perms"), dict) or (ledger_repo() and c.get("repo") != ledger_repo()):
+        return False
+    return bool(c["perms"].get("pull"))
+
+
+def ledger_copies():
+    """Every snapshot folder that holds the ledger: the area snapshot plus any Solution Architect export of the ledger repo
+    (Dec 11 review: the architect's copy was indexed as `sa`, so losing ledger access left 342 chunks of it searchable)."""
+    import os
+    out = {(identity.LEDGER_AREA or "",)} if identity.LEDGER_PATH else set()
+    led = Path(os.path.expanduser(identity.LEDGER_PATH)).resolve() if identity.LEDGER_PATH else None
+    for src in ((identity.CFG.get("modules") or {}).get("architect") or {}).get("sources") or []:
+        try:
+            if led and Path(os.path.expanduser(src["repo"])).resolve() == led:
+                out.add(("sa", src["dest"]))
+        except (KeyError, OSError):
+            continue
+    return out
 
 
 def scopes():
@@ -61,9 +82,10 @@ def scopes():
 
 
 def snapshot_scope(rel):
-    top = rel.parts[0] if rel.parts else ""
-    if top == (identity.LEDGER_AREA or "") and identity.LEDGER_PATH:
+    parts = rel.parts
+    if any(parts[:len(c)] == c for c in ledger_copies() if c and c[0]):
         return "ledger"
+    top = parts[0] if parts else ""
     return {"sa": "sa", "drive": "drive", "telegram": "telegram"}.get(top, "own")
 
 
@@ -178,8 +200,14 @@ def index_files(cur, base, source, scope_of, rel_to=None):
 
 
 def build(path=DB):
+    """Builds into a private temp file under a lock, then swaps it in: concurrent builders never share a file, and a
+    failed build leaves the previous index in place."""
+    import fcntl
+    import os
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
+    lock = open(path.with_suffix(".lock"), "w")
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    tmp = path.with_suffix(f".tmp{os.getpid()}")
     tmp.unlink(missing_ok=True)
     con = sqlite3.connect(tmp)
     con.executescript(SCHEMA)
@@ -195,7 +223,9 @@ def build(path=DB):
     cur.execute("INSERT INTO meta VALUES ('scopes', ?)", (",".join(sorted(scopes())),))
     con.commit()
     con.close()
+    os.chmod(tmp, 0o600)
     tmp.replace(path)
+    lock.close()
     return path
 
 

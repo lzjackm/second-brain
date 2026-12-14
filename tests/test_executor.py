@@ -9,6 +9,7 @@ import sys
 import tempfile
 import json
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -37,7 +38,7 @@ class BrainEdit(unittest.TestCase):
         execute.ROOT, execute.STATE, execute.edit_run = self.saved
 
     def adds_rule(self, *extra):
-        def run(name, prompt, allowed):
+        def run(name, prompt, allowed, extra_target=None):
             with (self.d / "brain" / "principles.md").open("a") as fh:
                 fh.write(self.step["draft"] + "\n")
             for f in extra:
@@ -46,6 +47,29 @@ class BrainEdit(unittest.TestCase):
 
     def committed(self):
         return subprocess.run(["git", "log", "-1", "--format=%s"], cwd=self.d, capture_output=True, text=True).stdout
+
+    def test_rule_in_a_linked_work_repo_is_committed_there(self):
+        base = Path(tempfile.mkdtemp())
+        w = base / "Projects" / "work"
+        (w / "brain" / "areas").mkdir(parents=True)
+        (w / "brain" / "areas" / "work.md").write_text("# Work\n- **W1** one\n")
+        for args in (("git", "init", "-q"), ("git", "-c", "user.name=t", "-c", "user.email=t@t", "add", "-A"),
+                     ("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init")):
+            sh(w, *args)
+        (self.d / "brain" / "areas").symlink_to(w / "brain" / "areas")
+        step = {"id": "s1", "draft": "- **W2** two", "execute": {"kind": "brain_edit", "target": "brain/areas/work.md"}}
+        seen = {}
+
+        def run(name, prompt, allowed, extra_target=None):
+            seen["extra"] = extra_target
+            with (w / "brain" / "areas" / "work.md").open("a") as fh:
+                fh.write(step["draft"] + "\n")
+        execute.edit_run = run
+        with unittest.mock.patch.object(execute.Path, "home", lambda: base):
+            self.assertEqual(execute.do_brain_edit({"id": "i"}, step)[0], "rule added")
+        self.assertEqual(seen["extra"], (w / "brain" / "areas" / "work.md").resolve())
+        log = subprocess.run(["git", "log", "-1", "--format=%s"], cwd=w, capture_output=True, text=True).stdout
+        self.assertIn("brain: W2", log)
 
     def test_rule_is_added_and_committed(self):
         self.adds_rule()

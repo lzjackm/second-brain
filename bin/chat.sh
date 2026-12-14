@@ -14,7 +14,7 @@ sed -e "s|{{ITEM}}|$ITEM|g" -e "s|{{NOW}}|$NOW|g" "$ROOT/prompts/chat.md" > "$TM
 ALLOWED=(
   "Read" "Glob" "Grep" "WebSearch"
   "Edit($R/queue/items/**)"
-  "Bash(python3 bin/figma_read.py:*)" "Bash(jq:*)" "Bash(ls:*)"
+  "Bash(bin/figma_read.sh:*)" "Bash(jq:*)" "Bash(ls:*)"
   "Bash(bin/sandbox.sh python3:*)" "Write($R/state/batch/**)" "Edit($R/state/batch/**)"
   ${(f)"$(/opt/homebrew/bin/python3 -I "$ROOT/bin/connectors.py" tools)"}
 )

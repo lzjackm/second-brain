@@ -35,7 +35,8 @@ ET = ZoneInfo("America/New_York")
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else int((json.loads((ROOT / "config" / "brain.json").read_text()) if (ROOT / "config" / "brain.json").exists() else {}).get("port") or 7878)   # main() may move it
 # A secret embedded in the page: every /api call must carry it, so other sites and other local pages cannot drive the
 # app even when the browser sends the request. Kept in a private file (0600) so it survives restarts: a new one per
-# launch made every open tab fail with "forbidden" after a restart (Dec 1, a Solution Architect modify).
+# launch made every open tab fail with "forbidden" after a restart (Dec 1, a Solution Architect modify). It protects
+# against websites, not against programs already running as the owner, which can read the file (Dec 11 review).
 def _token():
     d = Path(os.path.expanduser("~/Library/Application Support")) / ROOT.name
     f = d / "app-token"
@@ -221,9 +222,10 @@ def route_to_fixes(item, s):
 def load_items():
     items = []
     current = datetime.now(ET)
+    import qstore
     for f in ITEMS.glob("*.json"):
         try:
-            item = json.loads(f.read_text())
+            item, tok = qstore.load(f)
         except (json.JSONDecodeError, OSError):
             continue
         changed = False
@@ -255,7 +257,7 @@ def load_items():
             item["status"] = status
             changed = True
         if changed:
-            write_json(f, item)
+            qstore.save(f, item, tok, indent=2)   # skipped if another writer changed it; the next load redoes it
         items.append(item)
     return items
 
@@ -265,28 +267,87 @@ def next_morning():
     return t.replace(hour=8, minute=0, second=0, microsecond=0).isoformat(timespec="seconds")
 
 
+def sweep_error(job, e):
+    """A failing sweep is logged by name and the others still run (Dec 11 review: one bad item file or timestamp stopped
+    every gate on that pass, silently)."""
+    try:
+        with (ROOT / "logs" / "app-errors.log").open("a") as fh:
+            fh.write(f"{now()} sweep {job}: {type(e).__name__}: {e}\n")
+    except OSError:
+        pass
+
+
+def queued_stuck(cutoff):
+    for f in ITEMS.glob("*.json"):
+        try:
+            it = json.loads(f.read_text())
+        except (OSError, json.JSONDecodeError) as e:
+            sweep_error(f"read {f.name}", e)
+            continue
+        for s in it.get("steps") or []:
+            if s.get("status") == "queued" and (parse(s.get("queued_at")) or cutoff) < cutoff and press.pressed(it["id"], s):
+                return True
+    return False
+
+
 def executor_watch():
     """A step pressed while the executor was finishing can be left queued: restart the executor for steps the owner
-    pressed over a minute ago. Runs in the background, never on a page load; the executor refuses unpressed steps."""
+    pressed over a minute ago. Runs in the background, never on a page load; the executor refuses unpressed steps.
+    Each sweep runs on its own: one failing never stops the rest."""
+    def revise_gated():
+        for a in draft_gate.sweep():   # high-stakes drafts show their thinking first (bin/draft_gate.py)
+            if a and not lock_live(f"revise-{a}"):
+                spawn("revise.sh", a, trigger="auto")
+    jobs = [("executor", lambda: (queued_stuck(datetime.now(ET) - timedelta(minutes=1)) and not lock_live("execute") and spawn("execute.sh", trigger="auto"))),
+            ("reply_gate", reply_gate.sweep),        # retire replies that stopped being the owner's (bin/reply_gate.py)
+            ("self_task_gate", self_task_gate.sweep),  # Claude's own checks go to the fix queue (bin/self_task_gate.py)
+            ("step_order", step_order.sweep),        # a step that waits on a later one never comes first (bin/step_order.py)
+            ("waiting_gate", waiting_gate.sweep),    # Waiting holds only what the owner waits on (bin/waiting_gate.py)
+            ("trust", lambda: trust.sweep(trusted_act, app_url=f"http://127.0.0.1:{PORT}")),   # earned kinds, owner switch on
+            ("draft_gate", revise_gated)]
     while True:
         threading.Event().wait(60)
-        try:
-            cutoff = datetime.now(ET) - timedelta(minutes=1)
-            stuck = any(s.get("status") == "queued" and (parse(s.get("queued_at")) or cutoff) < cutoff
-                        and press.pressed(it["id"], s)
-                        for f in ITEMS.glob("*.json") for it in [json.loads(f.read_text())] for s in it.get("steps") or [])
-            if stuck and not lock_live("execute"):
-                spawn("execute.sh")
-            reply_gate.sweep()        # retire replies that stopped being the owner's (bin/reply_gate.py)
-            self_task_gate.sweep()    # Claude's own checks go to the fix queue (bin/self_task_gate.py)
-            step_order.sweep()        # a step that waits on a later one never comes first (bin/step_order.py)
-            waiting_gate.sweep()      # Waiting holds only what the owner waits on (bin/waiting_gate.py)
-            trust.sweep(trusted_act, app_url=f"http://127.0.0.1:{PORT}")   # earned kinds, owner switch on (bin/trust.py)
-            for a in draft_gate.sweep():   # high-stakes drafts show their thinking first (bin/draft_gate.py)
-                if a and not lock_live(f"revise-{a}"):
-                    spawn("revise.sh", a)
-        except Exception:
-            pass
+        for name, job in jobs:
+            try:
+                job()
+            except Exception as e:
+                sweep_error(name, e)
+
+
+EXEC_KINDS_FREE = {"none", "queue_update"}   # the owner marking his own step, or code applying a debrief: no executor
+
+
+def press_allowed(item, steps, step, body):
+    """Server-side rules for a press that reaches the executor (Dec 11 review: these lived in the browser):
+    the step is the owner's, pending, and the first pending step; it is exactly what the owner saw (`seen`, the
+    fingerprint the app showed), so a step changed during the undo window is refused; a first send to a new recipient
+    needs `recipient_ok`. A meeting's own prep and debrief steps run from the Meetings page; any other step on a meeting
+    item that reaches the executor gets every check (Dec 11 split review: the meeting exemption skipped them all)."""
+    kind = (step.get("execute") or {}).get("kind", "none")
+    if kind in EXEC_KINDS_FREE:
+        return 200, None
+    if item.get("type") == "meeting" and step.get("meeting_phase") and not body.get("auto"):
+        return 200, None
+    if not is_owner(step.get("owner")) or step.get("status", "todo") not in ("todo", "failed"):
+        return 409, {"error": "That step isn't yours to press right now."}
+    first = next((s for s in steps if s.get("status", "todo") in PENDING), None)
+    if first is not step:
+        return 409, {"error": "An earlier step comes first."}
+    if body.get("auto"):
+        # The sweep's whole candidacy check again, on the item as loaded under its lock: a snooze, meeting conversion,
+        # revision or daily cap reached between the sweep's read and this press refuses it (Dec 11 split review).
+        cfg = trust.config()
+        kinds = trust.earned_kinds()
+        n = datetime.now(identity.TZ)
+        if (not cfg["enabled"] or kind not in kinds or kind in trust.NEVER
+                or trust.candidate(item, kinds, n, cfg["hold_minutes"]) is not step
+                or trust.done_today(trust.log_rows(), n) >= cfg["max_per_day"]):
+            return 409, {"error": "Not an automatic action now."}
+    if body.get("seen") != press.fingerprint(item["id"], step):
+        return 409, {"error": "This step changed since you opened it. Look it over and press again.", "stale": True}
+    if press.new_recipient(item, step) and not body.get("recipient_ok"):
+        return 409, {"error": "First send to this recipient: confirm it first.", "new_recipient": True}
+    return 200, None
 
 
 def trusted_act(item_id, body):
@@ -301,11 +362,32 @@ def trust_view():
     return {"enabled": trust.config()["enabled"], "kinds": rows, "recent": recent[-10:]}
 
 
+_ITEMS_CACHE = {"sig": None, "at": 0.0, "body": b"", "tag": ""}
+
+
+def items_body():
+    """The queue as the app shows it, rebuilt only when an item file changed or a minute passed (stale flags depend on
+    the clock). Dec 11 review: every 8-second poll re-read, re-checked and re-serialized all 356 items (~52 ms) just
+    to answer 304."""
+    import time
+    sig = tuple(sorted((f.name, st.st_mtime_ns, st.st_size) for f in ITEMS.glob("*.json") for st in [f.stat()]))
+    c = _ITEMS_CACHE
+    if c["sig"] == sig and time.time() - c["at"] < 60:
+        return c["body"], c["tag"]
+    body = json.dumps([slim({**i, "stale": stale_info(i), "checks": safe_checks(i)}) for i in load_items()], ensure_ascii=False).encode()
+    sig = tuple(sorted((f.name, st.st_mtime_ns, st.st_size) for f in ITEMS.glob("*.json") for st in [f.stat()]))  # after any writes load_items made
+    c.update(sig=sig, at=time.time(), body=body, tag='"' + hashlib.sha1(body).hexdigest()[:16] + '"')
+    return body, c["tag"]
+
+
 def slim(item):
     """What the app shows: item history, each step's basis and the made_by stamps stay on disk (agents read them there)."""
     out = {k: v for k, v in item.items() if k not in ("history", "made_by")}
     out["steps"] = [{**{k: v for k, v in s.items() if k not in ("basis", "made_by")},
-                     **({"new_recipient": True} if s.get("status", "todo") in PENDING and press.new_recipient(item, s) else {})}
+                     **({"new_recipient": True} if s.get("status", "todo") in PENDING and press.new_recipient(item, s) else {}),
+                     # what the owner is looking at: a press must name it, so a step changed during the undo window is
+                     # refused instead of approved unseen (Dec 11 review)
+                     **({"fp": press.fingerprint(item["id"], s)} if s.get("status", "todo") in PENDING else {})}
                     for s in item.get("steps") or []]
     return out
 
@@ -464,20 +546,30 @@ CHILD_ENV = {**os.environ, "JB_MANUAL": "1", "PATH": ":".join([str(Path.home() /
                                              "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"])}
 
 
-def spawn(script, *args):
-    """Start a script in the background. Its output goes to logs/spawn-<script>.log, so a start that fails is never silent."""
+def spawn(script, *args, trigger="owner"):
+    """Start a script in the background. Its output goes to logs/spawn-<script>.log, so a start that fails is never silent.
+    `trigger` is who started it ("owner" for a click, "auto" for the app's own sweeps), logged per run (Dec 11 review)."""
     log = open(ROOT / "logs" / f"spawn-{Path(script).stem}.log", "a")
     log.write(f"\n== {now()} {script} {' '.join(args)}\n")
     log.flush()
-    subprocess.Popen([str(ROOT / "bin" / script), *args], cwd=ROOT, env=CHILD_ENV,
+    subprocess.Popen([str(ROOT / "bin" / script), *args], cwd=ROOT, env={**CHILD_ENV, "JB_TRIGGER": trigger},
                      stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     log.close()
 
 
 def act(item_id, body):
+    """The owner's action on an item, under the item's lock (bin/qstore.py): the read-modify-write can't interleave with
+    the executor's or a gate's write to the same item (Dec 11 review)."""
     path = ITEMS / f"{item_id}.json"
     if not ID_RE.match(item_id or "") or not path.exists():
         return 404, {"error": "not found"}
+    import qstore
+    with qstore.lock(path):
+        return _act(item_id, body)
+
+
+def _act(item_id, body):
+    path = ITEMS / f"{item_id}.json"
     if body.get("step_id") is not None and not ID_RE.match(str(body.get("step_id"))):
         return 400, {"error": "bad step id"}
     action = body.get("action")
@@ -512,6 +604,10 @@ def act(item_id, body):
         step = next((s for s in steps if s.get("id") == body.get("step_id")), None)
         if not step:
             return 400, {"error": "step not found"}
+        if action == "do_step" and (body.get("_http") or body.get("auto")):
+            code, err = press_allowed(item, steps, step, body)
+            if code != 200:
+                return code, err
         original_draft = step.get("draft", "")
         final_draft = body.get("draft", original_draft)
         step["draft"] = final_draft
@@ -628,7 +724,7 @@ def act(item_id, body):
                 or agent_session.messages(item_id, sid) or (AGENTS / item_id / sid / "REPORT.md").exists()
             if not worked:
                 # Nothing to continue: this is the hand-off that starts the agent on the step.
-                return act(item_id, {**body, "action": "agent_step"})
+                return _act(item_id, {**body, "action": "agent_step"})   # already under the item lock (re-locking deadlocks)
             # A reply. It never changes the step's owner or status, so nothing leaves the owner's to-do.
             agent_session.backfill(item_id, sid, (step.get("agent") or {}).get("brief"))
             agent_session.append(item_id, sid, OWNER, note)
@@ -707,7 +803,7 @@ def act(item_id, body):
     write_json(path, item)
 
     if run_executor and not lock_live("execute"):
-        spawn("execute.sh")
+        spawn("execute.sh", trigger="auto" if body.get("auto") else "owner")
     if run_chat and not lock_live(f"chat-{item_id}"):
         spawn("chat.sh", item_id)
     if run_agent and not lock_live(f"agent-{item_id}"):
@@ -761,6 +857,20 @@ def apply_queue_update(source_id, step, ts):
     except (json.JSONDecodeError, AssertionError):
         return 400, {"error": "The update list isn't valid. Use Revise to have it rewritten."}
     tag = {"by": f"meeting:{source_id}"}
+    # Updates to items closed since the meeting are withdrawn, not errors (Dec 11 review: debriefs sat unapproved
+    # because most of their updates targeted items already done, and all-or-nothing blocked the rest).
+    keep, withdrawn = [], 0
+    for o in ops:
+        iid = o.get("item_id") or ""
+        if o.get("op") != "create" and ID_RE.match(iid) and (ITEMS / f"{iid}.json").exists():
+            try:
+                if json.loads((ITEMS / f"{iid}.json").read_text()).get("status") in ("done", "dismissed", "stale"):
+                    withdrawn += 1
+                    continue
+            except (OSError, ValueError):
+                pass
+        keep.append(o)
+    ops = keep
     touched, created, errors = {}, [], []
     for n, o in enumerate(ops, 1):
         if o["op"] == "create":
@@ -817,7 +927,8 @@ def apply_queue_update(source_id, step, ts):
         it["status"] = compute_status(it)
         write_json(ITEMS / f"{it['id']}.json", it)
     return 200, {"result": f"Updated {len(touched)} item{'s' if len(touched) != 1 else ''}"
-                           + (f", created {len(created)}" if created else "")}
+                           + (f", created {len(created)}" if created else "")
+                           + (f"; {withdrawn} withdrawn (their items already closed)" if withdrawn else "")}
 
 
 def new_todo(body):
@@ -1395,6 +1506,13 @@ def arch_post(qid, body):
     return 200, {"ok": True}
 
 
+def made_by(rec):
+    """A record's run stamp as {"run", "job"}. Older records store a bare string (an owner token or a run name); those
+    carry no job and count for none."""
+    mb = rec.get("made_by")
+    return mb if isinstance(mb, dict) else {}
+
+
 def jobs_report(days=7):
     """Cost and quality per job and model over the last `days`.
     Quality (queue steps): clean accepts count 1, edited accepts 0.5, over everything the owner decided on that job's
@@ -1413,9 +1531,9 @@ def jobs_report(days=7):
         x["turns"] += r.get("turns") or 0; x["units"] += r.get("units") or 0
         x["tokens"] += r.get("input", 0) + r.get("output", 0) + r.get("cache_read", 0) + r.get("cache_write", 0)
     for a in jsonl(LOG):
-        mb = a.get("made_by") or {}
-        if a.get("ts", "") < since or not mb.get("job"):
-            continue
+        mb = made_by(a)
+        if a.get("ts", "") < since or not mb.get("job") or a.get("auto"):
+            continue      # automatic presses (bin/trust.py) are not the owner judging a job's drafts
         x = row(mb["job"], model_of.get(mb.get("run")))
         act = a["action"]
         if act == "do_step" and a.get("original_draft"):
@@ -1457,6 +1575,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        if ctype.startswith("text/html"):     # images and the usage beacon use this instead of a token in the URL
+            self.send_header("Set-Cookie", f"jb_t={TOKEN}; HttpOnly; SameSite=Strict; Path=/")
         self.end_headers()
         self.wfile.write(data)
 
@@ -1466,8 +1589,7 @@ class Handler(BaseHTTPRequestHandler):
             page = INDEX.read_text().replace("/*BRAIN_CONFIG*/{}", json.dumps({**identity.public(), "token": TOKEN}), 1)
             return self.send(200, page.encode(), "text/html; charset=utf-8")
         if path == "/api/items":
-            body = json.dumps([slim({**i, "stale": stale_info(i), "checks": safe_checks(i)}) for i in load_items()], ensure_ascii=False).encode()
-            tag = '"' + hashlib.sha1(body).hexdigest()[:16] + '"'
+            body, tag = items_body()
             if self.headers.get("If-None-Match") == tag:  # nothing changed since the app's last poll: no body to send or parse
                 self.send_response(304); self.send_header("ETag", tag); self.end_headers(); return
             self.send_response(200)
@@ -1559,8 +1681,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send(404, {"error": "not found"})
 
     def token_ok(self):
-        q = re.search(r"[?&]t=([\w-]+)", self.path)
-        given = self.headers.get("X-Brain-Token") or (q.group(1) if q else "")
+        """The header the page's fetch adds, or the same-site HttpOnly cookie for <img> and sendBeacon. Never the URL
+        (Dec 11 review: ?t= put the token in URLs)."""
+        m = re.search(r"(?:^|;\s*)jb_t=([\w-]+)", self.headers.get("Cookie") or "")
+        given = self.headers.get("X-Brain-Token") or (m.group(1) if m else "")
         return secrets.compare_digest(given, TOKEN)
 
     def host_ok(self):
@@ -1569,7 +1693,7 @@ class Handler(BaseHTTPRequestHandler):
     def allowed(self):
         origin = self.headers.get("Origin")
         ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-        return (self.host_ok() and (origin is None or origin in ORIGINS) and ctype == "application/json"
+        return (self.host_ok() and origin in ORIGINS and ctype == "application/json"   # browsers always send Origin on POST
                 and self.token_ok()
                 and 0 <= int(self.headers.get("Content-Length") or 0) <= (IMG_MAX * 4 // 3 + 1000 if self.path.split("?")[0] == "/api/architect-image" else MAX_BODY))
 
@@ -1641,7 +1765,9 @@ class Handler(BaseHTTPRequestHandler):
             kind = str(b.get("kind") or "")
             if kind != "_all" and kind not in trust.config()["eligible"]:
                 return self.send(400, {"error": "not an eligible kind"})
-            trust.set_override(kind, bool(b.get("on")))
+            if not isinstance(b.get("on"), bool):
+                return self.send(400, {"error": "on must be true or false"})
+            trust.set_override(kind, b["on"])
             return self.send(200, trust_view())
         if parts == ["api", "items"]:
             code, payload = new_todo(self.body({}))
@@ -1649,6 +1775,7 @@ class Handler(BaseHTTPRequestHandler):
         if len(parts) == 4 and parts[:2] == ["api", "items"] and parts[3] == "action":
             body = self.body({})
             body.pop("auto", None)          # only bin/trust.py's sweep, inside this process, presses automatically
+            body["_http"] = True            # the owner's click: press_allowed() checks it against what he saw
             code, payload = act(parts[2], body)
             return self.send(code, payload)
         self.send(404, {"error": "not found"})

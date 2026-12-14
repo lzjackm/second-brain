@@ -30,6 +30,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "bin"))
+import qstore  # noqa: E402
 from identity import TZ, is_owner  # noqa: E402
 
 ITEMS = ROOT / "queue" / "items"
@@ -209,7 +210,7 @@ def sweep(area=None, dry=False):
     areas = set()
     for f in sorted(ITEMS.glob("*.json")):
         try:
-            it = json.loads(f.read_text())
+            it, _tok = qstore.load(f)   # compare-and-swap below (bin/qstore.py)
         except (OSError, json.JSONDecodeError):
             continue
         if it.get("status") not in LIVE or (area and it.get("area") != area) or it.get("area") == "meetings":
@@ -228,7 +229,7 @@ def sweep(area=None, dry=False):
                                               "note": "Brief: before the owner sees this, fix the brief and the draft (queue/SCHEMA.md `brief`): "
                                                       + "; ".join(why)})
         it.setdefault("history", []).append({"ts": ts, "by": "draft_gate", "event": "sent back for revision: " + "; ".join(why)[:300]})
-        f.write_text(json.dumps(it, indent=1, ensure_ascii=False))
+        qstore.save(f, it, _tok, indent=1)   # skipped if the item changed meanwhile; next pass retries
         areas.add(it.get("area"))
     return areas
 

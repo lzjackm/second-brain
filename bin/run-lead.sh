@@ -35,8 +35,24 @@ TITLE="${(C)AREA}"
 TMP="$ROOT/state/prompt-$MODE-$AREA.md"
 # Sync checks only the items due (bin/sync_due.py backs quiet items off to hourly, then every 2 hours); none due, no run.
 if [[ "$MODE" == "sync" ]]; then
+  export JB_SYNC_START=$(TZ=America/New_York date +%Y-%m-%dT%H:%M:%S%z | sed -E 's/([0-9]{2})([0-9]{2})$/\1:\2/')   # cursors move to the run's start
   DUE=(${(f)"$(/opt/homebrew/bin/python3 -I "$ROOT/bin/sync_due.py" "$AREA")"})
   (( ${#DUE} )) || { echo "sync: no items due"; exit 0; }
+  # Preflight (Dec 11 review: quiet syncs were 25% of spend): a Haiku pass reads only the linked threads and names the
+  # items with something new; the full sync runs on those plus items whose wider searches are due. If it fails, every
+  # due item still goes to the full sync.
+  if /opt/homebrew/bin/python3 -I -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("sync_preflight") else 1)' "$ROOT/config/context.json"; then
+    LIST=$(/opt/homebrew/bin/python3 -I "$ROOT/bin/sync_check.py" prepare "$AREA" "${DUE[@]}")
+    if [[ -n "$LIST" ]]; then
+      PCK="$ROOT/state/prompt-sync-check-$AREA.md"
+      sed -e "s|{{NOW}}|$(TZ=America/New_York date +%Y-%m-%dT%H:%M:%S%z)|g" "$ROOT/prompts/sync-check.md" > "$PCK"
+      print -r -- "$LIST" >> "$PCK"
+      "$ROOT/bin/_claude.sh" "sync-check-$AREA" "$PCK" --allowedTools "mcp__claude_ai_Slack__slack_read_thread" "ToolSearch" && PRC=0 || PRC=1
+      PLOG=/dev/null; (( PRC == 0 )) && PLOG=$(cat "$ROOT/state/sync-check-$AREA.current" 2>/dev/null || echo /dev/null)
+      DUE=(${(f)"$(/opt/homebrew/bin/python3 -I "$ROOT/bin/sync_check.py" decide "$AREA" "$PLOG" "${DUE[@]}")"})
+      (( ${#DUE} )) || { echo "sync: preflight found nothing new"; exit 0; }
+    fi
+  fi
 fi
 # Deterministic prefetch (git, gh) so the lead needs no shell access to other repos.
 [[ "$MODE" == "edit" ]] || "$ROOT/bin/prefetch.sh" "$AREA" || echo "prefetch for $AREA failed; lead runs on sources it can reach" >&2
@@ -61,6 +77,13 @@ if [[ -n "$TG" && -d "$TG/chats" ]]; then
 fi   # meetings today and next working day (P38)   # Slack Saved for later -> to-dos (default area only)   # watch list with per-connector windows, plus lookups (config/connectors.json)
 # Local sources of truth the lead may read (config/brain.json source_dirs, set during onboarding).
 SOURCE_DIRS=$(/opt/homebrew/bin/python3 -I -c 'import json,os,sys; c=json.load(open(sys.argv[1])); print(" ".join(os.path.expanduser(d) for d in c.get("source_dirs") or []) or sys.argv[2])' "$ROOT/config/brain.json" "$ROOT")
-exec "$ROOT/bin/_claude.sh" "$MODE-$AREA" "$TMP" \
-  --add-dir ${(z)SOURCE_DIRS} \
-  --allowedTools "${ALLOWED[@]}"
+if [[ "$MODE" != "sync" ]]; then
+  exec "$ROOT/bin/_claude.sh" "$MODE-$AREA" "$TMP" \
+    --add-dir ${(z)SOURCE_DIRS} \
+    --allowedTools "${ALLOWED[@]}"
+fi
+# Sync: code stamps synced_at on the items the run says it checked (Dec 11 review: the prompt made every visited item an
+# edit, so quiet items cost a full read and write). A failed run stamps nothing, so its items stay due.
+JB_UNITS=${#DUE} "$ROOT/bin/_claude.sh" "$MODE-$AREA" "$TMP" --add-dir ${(z)SOURCE_DIRS} --allowedTools "${ALLOWED[@]}" && RC=0 || RC=$?   # units: items checked
+(( RC == 0 )) && /opt/homebrew/bin/python3 -I "$ROOT/bin/sync_stamp.py" "$(cat "$ROOT/state/$MODE-$AREA.current")" "${DUE[@]}" || true
+exit $RC

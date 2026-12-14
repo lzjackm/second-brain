@@ -2,6 +2,28 @@
 
 Releases of the second-brain template. Run `/update-brain` to pull one in.
 
+## v0.5.17 (2026-12-14)
+
+- **Test fix:** two trust tests read your real action log instead of a temporary one, so they failed on any brain with real presses. The app was unaffected.
+- **Automatic actions are narrower.** Only drafts that stay private to you (Slack and email drafts) can become automatic. Brain edits, approved fixes, ledger proposals and new docs always wait for your press, whatever the config says. An automatic press re-checks the step, the item's state and the daily cap at the moment it presses, so a snooze or edit after the sweep picked it stops it.
+- **Each press runs once, on what you saw.** The app sends the step's fingerprint with your press and the server refuses it if the step changed. The executor claims a press before running it, so a retry or crash can't send twice. A first send to a new recipient needs a confirm. A Slack send that returns no message link is marked unknown instead of sent.
+- **Writes no longer overwrite each other.** The app, the executor, the gates and runs lock an item while they change it and write only if it is unchanged since they read it. Before, a note added while the executor waited on Slack could vanish.
+- **Cheaper syncs.** A small model first checks only the threads each due item links. The full sync runs on items with something new, on items waiting on someone else whose wider searches are over 2 hours old, and on every item at least every 6 hours. Thread-only checks no longer move the cursor the wider searches use, so a reply elsewhere is not skipped. If the check fails or its answer can't be read, every due item gets the full sync.
+- **Slack reconciliation, in shadow mode.** The sync check also notes replies of yours that you already posted in the thread. It only logs a proposal to close the step (`state/shadow/slack-reconcile.jsonl`), and `bin/sync_check.py report <area>` scores those proposals against what you did.
+- **Meeting debriefs:** proposed updates to items that have closed since the meeting are dropped and counted, instead of blocking the whole list.
+- **Fixes:**
+  - The first message in a step's Talk panel no longer freezes that item.
+  - An Architect claim with no verdict shows as low confidence, not "Confirmed".
+  - Architect research jobs keep their 40-minute limit.
+  - A pinned rule that mentions superseding another rule is no longer dropped from briefs.
+- **Item pages show when the item was created**, with "yesterday" or "N days ago".
+- **Handover check-ins** stop after each handover's `until` date and when nothing handed over is still open.
+- **Security:**
+  - The app signs in with a cookie: the token no longer appears in page, image or beacon URLs. Every POST needs a matching Origin, and pages carry security headers.
+  - The sandbox writes only to agent folders, batch scripts, scratch and snapshot files. The tool guard denies unknown tools and denies on its own errors.
+  - The memory index fails closed on the shared ledger: no cached access answer, or an answer for a different repo, means no ledger rows, including the Solution Architect's copy.
+  - The ledger freshness check runs only with a reviewed copy of the ledger's stale-row tool in `bin/vendor/`, checked by hash. It no longer fetches and runs the ledger repo's own copy.
+
 ## v0.5.16 (2026-12-11)
 
 - **Runs look things up instead of reading whole files.** A run used to Read a queue item or snapshot in full to find one fact, and every turn re-sends what it read. `state/memory.db` indexes every item, step and history event, your actions, and the snapshots, synopses, knowledge and codex pages, and is rebuilt before each run. Runs query it with `bin/memq.py`: `item` returns a compact item at about a tenth of the file's size, `search` returns path and line hits, and `sql` runs read-only queries. It opens read-only, runs SELECT only, and sees only the scopes you can read now, so a shared ledger drops out as soon as you lose access.

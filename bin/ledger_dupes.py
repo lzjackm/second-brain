@@ -47,7 +47,9 @@ def similar(a, b):
 
 
 def fingerprint(text):
-    """Stable id for a proposal: its sources when it has any, else its leading words."""
+    """Stable id for a proposal: its sources when it has any, else its leading words. Two people proposing the same
+    message collide on purpose; bin/execute.py gives a second, different decision from one source in the same batch
+    its own id (Dec 11 review: it overwrote the first)."""
     r = sorted(refs(text))
     basis = "|".join(r) if r else " ".join(words(text)[:24])
     return hashlib.sha256(basis.encode()).hexdigest()[:12]
@@ -85,8 +87,10 @@ def find_duplicate(proposal, corpus):
         for rid, line in rows(text) or [("", text)]:
             sim = similar(body, cell(line))
             shared = mine & refs(line)
-            if shared and sim >= 0.4:
-                return {"where": where, "row": rid, "why": "same source: " + ", ".join(sorted(shared)), "kind": "duplicate"}
+            if shared and sim >= 0.4:      # same source: a changed number or date makes it an update, not a copy
+                same_nums = numbers(body) == numbers(cell(line))
+                return {"where": where, "row": rid, "why": "same source" + ("" if same_nums else ", changed numbers") + ": "
+                        + ", ".join(sorted(shared)), "kind": "duplicate" if same_nums else "update"}
             if sim >= SAME and numbers(body) == numbers(cell(line)):
                 return {"where": where, "row": rid, "why": "same wording", "kind": "duplicate"}
             if sim >= SAME:   # the same sentence with a different date or number: the decision moved
