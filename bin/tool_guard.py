@@ -43,14 +43,20 @@ RESULT_FILE = re.compile(r"^" + re.escape(RESULTS) + r"/[0-9a-f-]{36}/tool-resul
 TEMP = ["/tmp", "/private/tmp", "/private/var/folders"]
 SECRET_FILE = re.compile(r"(/\.env[^/]*$|\.(pem|key|p12|pfx)$|/\.git/config$|/\.git-credentials$|/id_(rsa|ed25519|ecdsa)[^/]*$)")
 NO_WRITE = [f"{ROOT}/{d}" for d in ("bin", "app", "prompts", "config", "launchd", ".claude", ".git", "template", "tests")]
+# Runtime files trusted code reads as fact (Dec 11 review): the access cache, the memory index, locks, rendered prompts.
+NO_WRITE_STATE = re.compile(r"^" + re.escape(ROOT) + r"/state/(memory\.(db|lock|tmp\d*)|ledger-access\.json|app\.port|prompt-[^/]+|"
+                            r"[^/]+\.lock(/.*)?|[^/]+\.flock|template-export-[^/]+|stale_rows\.py|pr-reviews\.json|sync-due-[^/]+\.json)$")
 WRITE_ROOTS = [ROOT, CACHE, *TEMP]
 BAD_CMD = re.compile(
     r"(^|[\s;&|(])(security|curl|wget|nc|ncat|netcat|ssh|scp|sftp|rsync|osascript|telnet|ftp|socat|openssl|base64|"
     r"xxd|launchctl|crontab|sudo|chmod|chown|ln|eval|source|env|printenv|export|cd|pushd|open|nohup|xargs|tee|dd|"
     r"perl|ruby|node|bash|sh|zsh|python3?|/opt/homebrew/bin/python3?|git)(\s|$)"
     r"|--endpoint-url|--endpoint\b|\bENV\b|\$__loc__|input_filename|/dev/tcp|/dev/udp")
-WRAPPED = re.compile(r"(^|[\s;&|(])(\S*/)?bin/(sandbox\.sh\s+python3|gitread\.sh|live_read\.sh)(?=\s|$)")   # live_read: read-only API lookups (Nov 29)
+WRAPPED = re.compile(r"(^|[\s;&|(])(\S*/)?bin/(sandbox\.sh\s+python3|gitread\.sh|live_read\.sh|figma_read\.sh)(?=\s|$)")   # live_read: read-only API lookups (Nov 29)
 OK_REDIRECT = re.compile(r"\d?>&\d|&?\d?>\s*/dev/null")
+
+
+KNOWN_SAFE = {"ToolSearch", "TodoWrite", "WebSearch"}   # tools with no file, shell or network reach beyond search
 
 
 def deny(reason):
@@ -79,7 +85,11 @@ def readable(p):
 
 def writable(p):
     p = real(p)
-    return inside(p, WRITE_ROOTS) and not inside(p, NO_WRITE + [PRIVATE]) and not SECRET_FILE.search(p)
+    extra = os.environ.get("JB_EDIT_TARGET")     # the executor's one brain file in the work repo (bin/execute.py)
+    if extra and p == os.path.realpath(extra) and p.endswith(".md") and inside(p, [f"{HOME}/Projects"]):
+        return True
+    return inside(p, WRITE_ROOTS) and not inside(p, NO_WRITE + [PRIVATE]) and not SECRET_FILE.search(p) \
+        and not NO_WRITE_STATE.match(p)
 
 
 def glob_prefix(p):
@@ -150,12 +160,12 @@ def pre(ev):
         if tool == "ToolSearch":
             return
         want = json.loads(Path(expect).read_text())
-        used = Path(expect + ".used")
         if tool != want["tool"]:
             deny(f"this run may call only {want['tool']}")
-        if used.exists():
+        try:                                  # atomic: two racing calls can't both pass (Dec 11 review)
+            os.close(os.open(expect + ".used", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        except FileExistsError:
             deny("the pressed action was already done once")
-        used.write_text("1")
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",
                                                  "permissionDecisionReason": "the owner's pressed action",
                                                  "updatedInput": want["input"]}}))
@@ -185,6 +195,8 @@ def pre(ev):
     elif tool.startswith("mcp__"):
         if tool not in read_tools():
             deny("only the read tools registered in config/connectors.json; connector writes happen in the executor after the owner's press")
+    elif tool not in KNOWN_SAFE:
+        deny(f"{tool} isn't a tool brain runs use")      # default deny (Dec 11 review: unknown tools passed through)
 
 
 def keep_download(ev):
@@ -223,4 +235,11 @@ if __name__ == "__main__":
         ev = json.load(sys.stdin)
     except json.JSONDecodeError:
         deny("unreadable hook input")
-    (post if ev.get("hook_event_name") == "PostToolUse" else pre)(ev)
+    try:
+        (post if ev.get("hook_event_name") == "PostToolUse" else pre)(ev)
+    except SystemExit:
+        raise
+    except Exception as e:      # a guard that crashes must block, never allow by default (Dec 11 review)
+        if ev.get("hook_event_name") == "PostToolUse":
+            sys.exit(0)
+        deny(f"guard error ({type(e).__name__}); refused")

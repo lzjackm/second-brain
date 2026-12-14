@@ -137,6 +137,7 @@ textarea:focus, input.text:focus { outline: none; border-color: var(--focus); ba
 textarea::placeholder, input.text::placeholder { color: var(--ink-3); }
 .draft { min-height: 96px; resize: none; overflow: hidden; }
 .target { font-size: 13px; color: var(--ink-3); display: flex; align-items: center; gap: 6px; }
+.srcline .created { margin-left: auto; white-space: nowrap; }
 .srcline { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 13px; color: var(--ink-3); flex-wrap: wrap; } .srcline a { color: var(--ink-2); display: inline-flex; align-items: center; gap: 4px; } .srcline a:hover { color: var(--ink); } .srcline.bad { color: var(--bad); }
 .src { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--ink-2); max-width: 260px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .src:hover { color: var(--ink); border-color: var(--ink-3); }
@@ -1276,10 +1277,19 @@ function srcLink(e, k, all) {
   if ((e.url || "").startsWith("/report/")) return `<a href="#" class="src" data-report="${esc(e.url.slice(8))}" title="${full}">${esc(t)}</a>`;
   return e.url ? `<a class="src" href="${safeUrl(e.url)}" target="_blank" rel="noopener" data-card="${card}">${esc(t)} ${icon("out")}</a>` : `<span class="src" data-card="${card}">${esc(t)}</span>`;
 }
+/* When the item was made (Dec 14: a digest's times carried no date, so its age couldn't be told). */
+function createdLabel(i) {
+  const t = Date.parse(i.created || ""); if (!t) return "";
+  const d = new Date(t), days = Math.floor((Date.now() - t) / 864e5);
+  const day = d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", ...(otherYear(d) ? { year: "numeric" } : {}) });
+  const tm = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  const ago = days >= 2 ? ` \u00b7 ${days} days ago` : days === 1 ? " \u00b7 yesterday" : "";
+  return `<span class="muted created" title="${esc(i.created)}">Created ${day}, ${tm}${ago}</span>`;
+}
 function sourceLine(i) {
-  const ev = sources(i);
-  if (!ev.length) return `<div class="srcline bad">${icon("ban")}No source recorded: check before acting</div>`;
-  return `<div class="srcline">${icon("file")}<span class="muted">${ev.length === 1 ? "Source" : `${ev.length} sources`}</span>${ev.map((e, k) => srcLink(e, k, ev)).join("")}</div>`;
+  const ev = sources(i), when = createdLabel(i);
+  if (!ev.length) return `<div class="srcline bad">${icon("ban")}No source recorded: check before acting${when}</div>`;
+  return `<div class="srcline">${icon("file")}<span class="muted">${ev.length === 1 ? "Source" : `${ev.length} sources`}</span>${ev.map((e, k) => srcLink(e, k, ev)).join("")}${when}</div>`;
 }
 /* Two sources with the same short name get their date, so they don't read as one. */
 function srcNames(ev) {
@@ -1753,7 +1763,8 @@ async function stepAct(action) {
   const i = current(); if (!i) return; const s = curStep(i); if (!s) return toast("No open step", true);
   if (s.status === "queued") return toast("That step is already running", true);
   if (action === "do_step" && (revising(s) || !isOwner(s.owner))) return;
-  if (action === "do_step" && s.new_recipient && !confirm(`First send from the app to ${s.execute?.target_label || "this recipient"} (${s.execute?.target}), and none of this item's sources mention them. Send anyway?`)) return;
+  let recipientOk = false;
+  if (action === "do_step" && s.new_recipient) { if (!confirm(`First send from the app to ${s.execute?.target_label || "this recipient"} (${s.execute?.target}), and none of this item's sources mention them. Send anyway?`)) return; recipientOk = true; }
   if (action === "revise_step" && !isOwner(s.owner)) return toast("Revise works on your steps", true);
   if (action === "take_back" && !(isAgent(s.owner) && s.status === "failed")) return;
   let note = "";
@@ -1780,7 +1791,9 @@ async function stepAct(action) {
   if (action === "skip_step" && !note) { const left = steps(i).filter(x => x !== s && (x.status || "todo") === "todo").length;
     note = await ask({ title: "Skip this step?", sub: left ? "" : "This closes the item.", placeholder: "Reason (optional)", skip: "Skip" }); if (note === null) return; }
   const draft = $("draft")?.dataset.step === s.id ? $("draft").value : undefined;
-  const body = { action, step_id: s.id, note: note || "", ...(override ? { override } : {}), ...(draft !== undefined ? { draft } : {}), ...(learned ? { learned } : {}) };
+  // seen: the step as shown; the server refuses the press if it changed during the undo window
+  const body = { action, step_id: s.id, note: note || "", ...(override ? { override } : {}), ...(draft !== undefined ? { draft } : {}), ...(learned ? { learned } : {}),
+                 ...(action === "do_step" ? { seen: s.fp, ...(recipientOk ? { recipient_ok: true } : {}) } : {}) };
   const kind = s.execute?.kind || "none";
   // The item stays open while another of the owner's steps is pending: say so (Nov 26: it looked like it came back).
   const next = steps(i).find(x => x !== s && PENDING.includes(x.status || "todo") && isOwner(x.owner));
@@ -2081,7 +2094,7 @@ state.arch = { id: null, depth: "exhaustive", q: null, imgs: {} };
 // Pasted images (Solution Architect): paste into the question, follow-up or Modify box; they upload at once and go
 // with that message. imgs[boxId] = [names]; a strip of thumbnails under the box shows them, each removable.
 const ARCH_BOXES = ["arch-q", "arch-f", "ask-in"];
-const imgUrl = n => `/api/architect-image/${encodeURIComponent(n)}?t=${CFG.token}`;
+const imgUrl = n => `/api/architect-image/${encodeURIComponent(n)}`;
 function imgStrip(box) {
   const el = $(box); if (!el) return;
   let strip = document.getElementById("imgs-" + box);
@@ -2301,7 +2314,7 @@ setInterval(() => { if (state.view !== "architect") return; if (state.arch.id &&
 const UI_Q = []; let uiVia = "click";
 function track(e, data = {}) { UI_Q.push({ ts: new Date().toISOString(), e, view: state.view, via: uiVia, ...data }); }
 setInterval(() => { if (!UI_Q.length) return; const batch = UI_Q.splice(0); fetch("/api/ui", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(batch) }).catch(() => {}); }, 5000);
-addEventListener("pagehide", () => { if (UI_Q.length) navigator.sendBeacon("/api/ui?t=" + CFG.token, new Blob([JSON.stringify(UI_Q.splice(0))], { type: "application/json" })); });
+addEventListener("pagehide", () => { if (UI_Q.length) navigator.sendBeacon("/api/ui", new Blob([JSON.stringify(UI_Q.splice(0))], { type: "application/json" })); });
 document.addEventListener("keydown", () => { uiVia = "key"; }, true);
 document.addEventListener("pointerdown", () => { uiVia = "click"; }, true);
 document.addEventListener("click", e => {

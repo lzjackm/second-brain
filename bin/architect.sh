@@ -33,7 +33,7 @@ if [[ "$MODE" == message ]]; then
   M="$ROOT/state/prompt-architect-message-$ID.md"
   $PY -I "$ROOT/bin/architect.py" message-prompt "$ID" "$M"
   S=$(date +%s)
-  "$ROOT/bin/_claude.sh" "architect-$ID" "$M" --add-dir "${DIRS[@]}" --allowedTools "${READ[@]}" --disallowedTools "${DENY[@]}" || true
+  JB_UNITS=1 "$ROOT/bin/_claude.sh" "architect-$ID" "$M" --add-dir "${DIRS[@]}" --allowedTools "${READ[@]}" --disallowedTools "${DENY[@]}" || true
   ALOG=$(ls -t "$ROOT"/logs/architect-$ID-*.log 2>/dev/null | grep -v "/architect-verify-" | head -1 || true)
   (( $(stat -f %m "$ALOG" 2>/dev/null || echo 0) >= S )) || ALOG=""
   $PY -I "$ROOT/bin/architect.py" message-apply "$ID" "$ALOG"
@@ -67,9 +67,9 @@ else
   S=$(date +%s)
   if [[ "$DEPTH" == "exhaustive" ]]; then
     # The lanes did the research: the writer only reads (the voice file, the findings) and writes, about a minute.
-    JB_NO_CONNECTORS=1 "$ROOT/bin/_claude.sh" "architect-$ID" "$A" --tools Read --strict-mcp-config --allowedTools Read || true
+    JB_NO_CONNECTORS=1 JB_UNITS=1 "$ROOT/bin/_claude.sh" "architect-$ID" "$A" --tools Read --strict-mcp-config --allowedTools Read || true
   else
-    "$ROOT/bin/_claude.sh" "architect-$ID" "$A" --add-dir "${DIRS[@]}" "$HOME/.claude/projects/${HOME//[\/.]/-}/memory" --allowedTools "${READ[@]}" --disallowedTools "${DENY[@]}" || true
+    JB_UNITS=1 "$ROOT/bin/_claude.sh" "architect-$ID" "$A" --add-dir "${DIRS[@]}" "$HOME/.claude/projects/${HOME//[\/.]/-}/memory" --allowedTools "${READ[@]}" --disallowedTools "${DENY[@]}" || true
   fi
   ALOG=$(ls -t "$ROOT"/logs/architect-$ID-*.log 2>/dev/null | grep -v "/architect-verify-" | head -1 || true)
   (( $(stat -f %m "$ALOG" 2>/dev/null || echo 0) >= S )) || ALOG=""
@@ -80,7 +80,7 @@ if [[ -n "$ALOG" ]]; then
   $PY -I "$ROOT/bin/architect.py" verify-prompt "$ID" "$ALOG" "$V"
   if [[ -s "$V" ]]; then
     S2=$(date +%s)
-    "$ROOT/bin/_claude.sh" "architect-verify-$ID" "$V" --add-dir "${DIRS[@]}" --allowedTools "${READ[@]}" --disallowedTools "${DENY[@]}" || true
+    JB_UNITS=1 "$ROOT/bin/_claude.sh" "architect-verify-$ID" "$V" --add-dir "${DIRS[@]}" --allowedTools "${READ[@]}" --disallowedTools "${DENY[@]}" || true
     VLOG=$(ls -t "$ROOT"/logs/architect-verify-$ID-*.log 2>/dev/null | head -1 || true)
     (( $(stat -f %m "$VLOG" 2>/dev/null || echo 0) >= S2 )) || VLOG=""
     # No checked result (timed out, stalled, crashed): check again once before the answer is published unchecked
@@ -88,7 +88,7 @@ if [[ -n "$ALOG" ]]; then
     if ! $PY -I "$ROOT/bin/architect.py" has-result "$VLOG"; then
       echo "architect $ID: source check returned nothing, running it again" >&2
       S2=$(date +%s)
-      "$ROOT/bin/_claude.sh" "architect-verify-$ID" "$V" --add-dir "${DIRS[@]}" --allowedTools "${READ[@]}" --disallowedTools "${DENY[@]}" || true
+      JB_UNITS=1 "$ROOT/bin/_claude.sh" "architect-verify-$ID" "$V" --add-dir "${DIRS[@]}" --allowedTools "${READ[@]}" --disallowedTools "${DENY[@]}" || true
       VLOG=$(ls -t "$ROOT"/logs/architect-verify-$ID-*.log 2>/dev/null | head -1 || true)
       (( $(stat -f %m "$VLOG" 2>/dev/null || echo 0) >= S2 )) || VLOG=""
     fi

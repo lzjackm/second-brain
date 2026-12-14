@@ -35,7 +35,12 @@ OVERRIDES = press.PRIVATE / "trust.json"
 NEVER = {"slack_send", "pr_merge", "pr_approve", "pr_request_changes", "pr_comment", "gdoc_update", "gsheet_write",
          "calendar_event", "architect_answer", "none", "queue_update"}
 NEVER_WHY = {"none": "you do these yourself", "queue_update": "applied in code already", "architect_answer": "goes to a client"}
-DECISIONS = {"do_step", "skip_step", "revise_step", "apply_draft", "step_done_elsewhere"}
+DECISIONS = {"do_step", "skip_step", "revise_step", "apply_draft", "step_done_elsewhere", "edit_step"}
+# Positive list, in code (Dec 11 review): only operations whose effect stays private to the owner and can be undone.
+# A config can narrow it, never widen it. Not here, on purpose: approve_fix (an automatic press would mint an
+# "authorized" fix for a coding session), brain_edit (changes how every later run behaves), gdoc_create (new docs
+# inherit their folder's sharing), ledger_pr (writes to the shared ledger repo; the inbox path auto-merges).
+ALLOWED = {"slack_draft", "email_draft"}
 PENDING = ("todo", "queued", "failed")
 
 
@@ -45,7 +50,7 @@ def config():
     except (OSError, ValueError):
         c = {}
     c["enabled"] = overrides().get("_all") is True       # only the owner's switch turns automatic actions on
-    c["eligible"] = [k for k in c.get("eligible") or [] if k not in NEVER]   # code wins over a config that drifts
+    c["eligible"] = [k for k in c.get("eligible") or [] if k in ALLOWED and k not in NEVER]   # code wins over config
     for k, v in {"min_decisions": 10, "min_rate": 0.95, "recent": 8, "hold_minutes": 15, "max_per_day": 12}.items():
         c.setdefault(k, v)
     return c
@@ -68,7 +73,8 @@ def set_override(kind, on):
     os.chmod(OVERRIDES, 0o600)
 
 
-def log_rows(path=LOG):
+def log_rows(path=None):
+    path = path or LOG
     rows = []
     for line in (path.read_text().splitlines() if path.exists() else []):
         try:
@@ -78,16 +84,32 @@ def log_rows(path=LOG):
     return rows
 
 
-def stats(rows=None):
-    """Per kind: the owner's decisions on his own steps (automatic presses excluded), oldest first."""
-    out = {}
+def stats(rows=None, items_dir=None):
+    """Per kind: one outcome per proposal (item, step, original draft), oldest first, True when the owner pressed it as
+    drafted and it executed. Repeat presses of the same draft count once; a separate draft edit, a skip or a revise
+    counts against it; automatic presses and presses that failed to execute don't count (Dec 11 review)."""
+    final = {}
     for r in rows if rows is not None else log_rows():
         k = r.get("execute_kind")
         if not k or r.get("auto") or r.get("action") not in DECISIONS or not identity.is_owner(r.get("step_owner") or identity.OWNER):
             continue
-        clean = r["action"] == "do_step" and not r.get("edited")
+        key = (r.get("item_id"), r.get("step_id"), r.get("original_draft"))
+        clean = r["action"] == "do_step" and not r.get("edited") and not failed_step(r, items_dir or ROOT / "queue" / "items")
+        final[key] = (k, clean and final.get(key, (k, True))[1])      # any change of mind on a proposal sticks
+    out = {}
+    for (k, clean) in final.values():
         out.setdefault(k, []).append(clean)
     return out
+
+
+def failed_step(r, items_dir):
+    """True when the pressed step is now `failed` (the press didn't execute)."""
+    try:
+        it = json.loads((items_dir / f"{r.get('item_id')}.json").read_text())
+    except (OSError, ValueError, TypeError):
+        return False
+    st = next((x for x in it.get("steps") or [] if x.get("id") == r.get("step_id")), None)
+    return bool(st) and st.get("status") == "failed"
 
 
 def status(rows=None, cfg=None):
@@ -128,10 +150,13 @@ def earned_kinds(rows=None):
 
 
 def parse(ts):
+    """Aware datetime, or None. A stamp without an offset is read as the owner's time zone (comparing naive with aware
+    raises, which stopped the sweep: Dec 11 review)."""
     try:
-        return datetime.fromisoformat(ts)
+        t = datetime.fromisoformat(ts)
     except (TypeError, ValueError):
         return None
+    return t if t.tzinfo else t.replace(tzinfo=identity.TZ)
 
 
 def candidate(item, kinds, now, hold):
@@ -190,13 +215,15 @@ def sweep(act, items_dir=ROOT / "queue" / "items", app_url="http://127.0.0.1:787
         step = candidate(it, kinds, now, cfg["hold_minutes"])
         if not step:
             continue
-        code, res = act(it["id"], {"action": "do_step", "step_id": step["id"], "auto": "trust"})
+        # `seen`: the step exactly as this sweep judged it; the app refuses the press if it changed since (Dec 11 review)
+        code, res = act(it["id"], {"action": "do_step", "step_id": step["id"], "auto": "trust",
+                                   "seen": press.fingerprint(it["id"], step)})
         if code != 200:
             continue          # a check blocked it: it stays the owner's to press
         pressed.append(it["id"])
         left -= 1
         kind = (step.get("execute") or {}).get("kind")
-        notify("Done automatically", f"{kind.replace('_', ' ')}: {it.get('title', '')[:80]}", f"{app_url}/#item={it['id']}")
+        notify("Pressed automatically", f"{kind.replace('_', ' ')}: {it.get('title', '')[:80]}", f"{app_url}/#item={it['id']}")
         with NOTIFY.open("a") as fh:
             fh.write(json.dumps({"ts": now.isoformat(timespec="seconds"), "kind": "auto", "item": it["id"], "step": step["id"],
                                  "execute_kind": kind}) + "\n")

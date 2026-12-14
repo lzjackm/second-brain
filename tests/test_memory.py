@@ -97,5 +97,32 @@ class MemoryTest(unittest.TestCase):
         self.assertTrue(con)
 
 
+class MemoryHardeningTest(MemoryTest):
+    def test_architect_copy_of_ledger_is_ledger_scope(self):
+        sa = self.tmp / "state" / "snapshots" / "sa" / "ledger-copy"
+        sa.mkdir(parents=True)
+        (sa / "DECISIONS.md").write_text("# Decisions\n\nR901 copy of the ledger row\n")
+        cfg = {**identity.CFG, "modules": {**(identity.CFG.get("modules") or {}),
+               "architect": {"sources": [{"repo": identity.LEDGER_PATH or "/x", "dest": "ledger-copy"}]}}}
+        with mock.patch.object(identity, "CFG", cfg):
+            con = self.build({"own", "sa"})
+            self.assertFalse(memq.search("R901", con=con))
+
+    def test_unknown_access_fails_closed(self):
+        (self.tmp / "state").mkdir(exist_ok=True)
+        self.assertFalse(memory_db.ledger_readable())
+        (self.tmp / "state" / "ledger-access.json").write_text(json.dumps({"repo": "someone/else", "perms": {"pull": True}}))
+        with mock.patch.object(memory_db, "ledger_repo", lambda: "org/ledger"):
+            self.assertFalse(memory_db.ledger_readable())
+            (self.tmp / "state" / "ledger-access.json").write_text(json.dumps({"repo": "org/ledger", "perms": {"pull": True}}))
+            self.assertTrue(memory_db.ledger_readable())
+
+    def test_literals_untouched_and_runaway_stopped(self):
+        con = self.build({"own"})
+        self.assertEqual(memq.sql("select 'items' as x from items", con)[0]["x"], "items")
+        with self.assertRaises(ValueError):
+            memq.sql("with recursive c(x) as (select 1 union all select x+1 from c) select count(*) from c", con)
+
+
 if __name__ == "__main__":
     unittest.main()

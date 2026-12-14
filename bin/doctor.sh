@@ -30,5 +30,8 @@ if [[ -n "$CLAUDE" ]]; then
   for c in $REQ; do print -r -- "$LIST" | grep -qE "^(claude.ai )?$c:.*Connected" && ok "Connector: $c connected" || fail "Connector: $c isn't connected (connect it at claude.ai, Settings, Connectors)"; done
   (( ${#REQ} )) || warn "Connectors: none required yet; add them on the Connectors page"
 fi
+# Private data readable only by you (Dec 11 review): folders 0700, files 0600.
+OPEN=$(cd "$ROOT" && find queue log logs state agents architect learn synopsis \( -type f -perm +044 -o -type d -perm +055 \) 2>/dev/null | head -50 | wc -l | tr -d ' ')
+(( OPEN == 0 )) && ok "Private data: owner-only" || warn "Private data: $OPEN files or folders others can read; run: cd $ROOT && chmod -R go-rwx queue log logs state agents architect learn synopsis"
 (( bad )) && print "\nRuns will fail until the FIX lines are done." || print "\nReady: scheduled runs will work."
 exit $bad

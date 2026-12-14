@@ -27,7 +27,7 @@ ALLOWED=(
   "Read" "Glob" "Grep"
   "Write($R/agents/$ITEM/**)" "Edit($R/agents/$ITEM/**)"
   "Edit($R/queue/items/$ITEM.json)"
-  "Bash(bin/sandbox.sh python3:*)" "Bash($ROOT/bin/sandbox.sh python3:*)" "Bash(python3 bin/figma_read.py:*)" "Bash(jq:*)" "Bash(ls:*)" "Bash(cat:*)" "Bash(head:*)" "Bash(tail:*)" "Bash(wc:*)" "Bash(date:*)"
+  "Bash(bin/sandbox.sh python3:*)" "Bash($ROOT/bin/sandbox.sh python3:*)" "Bash(bin/figma_read.sh:*)" "Bash(jq:*)" "Bash(ls:*)" "Bash(cat:*)" "Bash(head:*)" "Bash(tail:*)" "Bash(wc:*)" "Bash(date:*)"
   "Bash(bin/gitread.sh:*)" "Bash($ROOT/bin/gitread.sh:*)" "Bash(gh pr view:*)" "Bash(gh pr list:*)" "Bash(gh search prs:*)"
   ${(f)"$(/opt/homebrew/bin/python3 -I "$ROOT/bin/connectors.py" tools)"}
 )

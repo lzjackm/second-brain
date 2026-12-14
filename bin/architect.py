@@ -172,7 +172,7 @@ def claim_level(c):
     """high: confirmed against code, an ADR, a spec or the published docs. medium: confirmed, but only in Slack, Drive
     or a ledger. low: refuted, unsupported, or never checked."""
     o = c.get("outcome")
-    if o in ("refuted", "unsupported") or o is None:
+    if o not in ("confirmed", "revised"):   # missing, unchecked or unknown: never shown as confirmed
         return "low"
     return "medium" if secondary_only(c) else "high"
 
@@ -817,9 +817,11 @@ def verify_prompt(i, log, out):
         tpl = tpl.replace("## Do this", "## The owner's instructions for this rewrite (authoritative)\n" + turn["question"] +
                           "\n\nHonor them in your final answer and never undo them, including length and format limits. If one conflicts with answering every client question, fit the answers inside his limit (combine points) rather than breaking it.\n\n## Do this", 1)
     done = code_confirmed(ans.get("claims"))
-    if done:   # code checked these quotes against their files; the verify run only needs the rest
-        tpl = tpl.replace("## Do this", "## Already confirmed by code\nThese claims' quotes were found word for word in the cited "
-                          f"local files: {', '.join(done)}. Don't re-check their sources; check every other claim.\n\n## Do this", 1)
+    if done:   # the quote is real; whether it supports the claim is still the skeptic's call (Dec 11 review)
+        tpl = tpl.replace("## Do this", "## Quotes found by code\nThese claims' quotes appear word for word in the cited local files: "
+                          f"{', '.join(done)}. You don't need to look the quotes up, but still check that each quote supports the "
+                          "claim as stated: read the sentences around it for a qualifier, an exception or a newer source that "
+                          "limits it. A real quote can back a wrong conclusion.\n\n## Do this", 1)
     import prose_lint  # noqa: E402  (declauding's linter)
     tics = prose_lint.summary(ans.get("shareable_answer") or "", 6)
     if tics:   # fixed here, in the verify run, instead of in an extra pass afterwards (Nov 20: that pass added 4 minutes)
@@ -856,8 +858,10 @@ def apply(i, alog, vlog):
         by = {v.get("id"): v for v in ver.get("verdicts") or []}
         coded = set(code_confirmed(final["claims"]))
         for c in final["claims"]:
+            if c.get("id") in coded:
+                c["quote_found"] = True        # the quote is real; support is the skeptic's verdict below
             if c.get("id") in coded and c.get("id") not in by:
-                c["outcome"], c["review"] = "confirmed", "quote found word for word in the cited file (checked in code)"
+                c["outcome"], c["review"] = "unchecked", "quote found in the cited file, but the reviewer gave no verdict on whether it supports the claim"
             v = by.get(c.get("id"))
             if v:
                 c["outcome"], c["review"] = v.get("outcome"), v.get("reason")
@@ -873,7 +877,12 @@ def apply(i, alog, vlog):
         if ver.get("questions"):
             final["questions"] = ver["questions"]   # the reviewer's view of coverage, against the answer as it now reads
         final["voice_fixes"] = ver.get("voice_fixes") or []
-        final["verified"] = True
+        # verified only when every claim got a verdict (Dec 11 review: any JSON counted, and one answer marked verified
+        # had a claim with no outcome)
+        unchecked = [c.get("id") for c in final["claims"] if not c.get("outcome") or c.get("outcome") == "unchecked"]
+        final["verified"] = not unchecked
+        if unchecked:
+            final["unverified_claims"] = unchecked
         final["edit_log"] = edit_log(ans.get("shareable_answer", ""), final["shareable_answer"], ver, final["claims"])
     if not ver:   # say why nothing was checked, so it reads as a failed check and not as an unsourced answer
         err = Path(f"{vlog}.err").read_text().strip()[-160:] if vlog and Path(f"{vlog}.err").exists() else ""

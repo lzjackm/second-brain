@@ -32,7 +32,7 @@ def entries():
     return out
 
 
-def queue(title, spec, key, by, item=None, summary=None, not_before=None):
+def queue(title, spec, key, by, item=None, summary=None, not_before=None, authorized=False):
     """Append once per key; returns False when it was already queued. `not_before`: an ISO time before which sessions
     leave the entry alone (a check that only makes sense after a scheduled run)."""
     if any(e.get("key") == key for e in entries()):
@@ -40,6 +40,9 @@ def queue(title, spec, key, by, item=None, summary=None, not_before=None):
     with open(path(), "a") as fh:
         fh.write(json.dumps({"ts": datetime.now(TZ).isoformat(timespec="seconds"), "key": key, "item": item, "title": title,
                              "summary": summary or title, "spec": spec, "by": by,
+                             # True only from the owner's press on an Approve fix step (bin/execute.py). Everything else is a
+                             # suggestion from model-written text: AGENTS.md, Approved fixes, says how sessions treat it.
+                             "authorized": bool(authorized),
                              **({"not_before": not_before} if not_before else {})}, ensure_ascii=False) + "\n")
     return True
 

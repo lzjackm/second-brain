@@ -25,6 +25,8 @@ import memory_db  # noqa: E402
 MAX_ROWS = 200
 MAX_CHARS = 24_000
 VIEWS = ("items", "steps", "events", "docs")
+SCOPED = {f"{t}_v" for t in VIEWS}
+MAX_STEPS = 20_000_000       # SQLite VM steps per query (about a few seconds): a runaway query is stopped, not waited on
 ALLOWED_ACTIONS = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION, sqlite3.SQLITE_RECURSIVE}
 
 
@@ -51,20 +53,23 @@ def connect(db=None):
 
 def guard(action, a1, a2, dbname, source):
     """Authorizer for owner-written and run-written SQL: SELECT only, and main tables only through the scoped views
-    (a read straight from a main table, the full-text table included, has no view as its source and is refused)."""
+    (a read from a main table must come from one of our views; the full-text table is never read directly)."""
     if action not in ALLOWED_ACTIONS:
         return sqlite3.SQLITE_DENY
-    if action == sqlite3.SQLITE_READ and dbname == "main" and source is None and a1 != "sqlite_master":
+    if action == sqlite3.SQLITE_READ and dbname == "main" and a1 != "sqlite_master" and source not in SCOPED:
         return sqlite3.SQLITE_DENY
     return sqlite3.SQLITE_OK
 
 
 def rewrite(sql):
-    """Let queries say `items`, `docs`... : point them at the scoped views."""
+    """Let queries say `items`, `docs`... : point them at the scoped views. Quoted text is left alone (a literal such as
+    'items' stays a literal)."""
     import re
-    for t in VIEWS:
-        sql = re.sub(rf"(?<![\w.]){t}(?![\w])", f"{t}_v", sql)
-    return sql
+    parts = re.split(r"('(?:[^']|'')*'|\"(?:[^\"]|\"\")*\")", sql)
+    for i in range(0, len(parts), 2):
+        for t in VIEWS:
+            parts[i] = re.sub(rf"(?<![\w.]){t}(?![\w])", f"{t}_v", parts[i])
+    return "".join(parts)
 
 
 def emit(rows):
@@ -88,11 +93,22 @@ def sql(query, con=None):
     if not q.lower().startswith(("select", "with")):
         raise ValueError("only SELECT queries")
     con = con or connect()
+    steps = [0]
+
+    def budget():
+        steps[0] += 1
+        return 1 if steps[0] > MAX_STEPS // 1000 else 0      # called every 1,000 VM steps; non-zero aborts the query
     con.set_authorizer(guard)
+    con.set_progress_handler(budget, 1000)
     try:
         return emit(con.execute(rewrite(q)))
+    except sqlite3.OperationalError as e:
+        if "interrupted" in str(e):
+            raise ValueError("query took too long; narrow it or add LIMIT") from e
+        raise
     finally:
         con.set_authorizer(None)
+        con.set_progress_handler(None, 0)
 
 
 def search(words, source=None, path=None, limit=12, con=None):

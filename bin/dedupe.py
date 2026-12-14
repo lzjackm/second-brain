@@ -12,6 +12,9 @@ import re
 import sys
 from datetime import datetime
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import qstore  # noqa: E402
 from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -69,36 +72,37 @@ def closed_again(area=None):
     closed, live = set(), []
     for f in sorted(ITEMS.glob("*.json")):
         try:
-            it = json.loads(f.read_text())
+            it, _tok = qstore.load(f)   # compare-and-swap below (bin/qstore.py)
         except (json.JSONDecodeError, OSError):
             continue
         k = it.get("key") or ""
         if not k.startswith("slack-saved:"):
             continue
         if it.get("status") in LIVE:
-            live.append((f, it))
+            live.append((f, it, _tok))
         elif it.get("status") in ("done", "dismissed", "delegated"):
             closed.add((k, it.get("created", "")))
     now = datetime.now(ZoneInfo("America/New_York")).isoformat(timespec="seconds")
-    for f, it in live:
+    for f, it, _tok in live:
         if (area and it.get("area") != area) or touched(it):
             continue
         if any(k == it["key"] and c < it.get("created", "") for k, c in closed):
             it["status"] = "stale"
             it["updated"] = now
             it.setdefault("history", []).append({"ts": now, "by": "dedupe", "event": "already closed by the owner (same saved Slack message)"})
-            f.write_text(json.dumps(it, indent=2, ensure_ascii=False))
+            qstore.save(f, it, _tok, indent=2)   # skipped if the item changed meanwhile; next pass retries
             print(f"closed before: {it['id']}")
 
 
 def main(area=None):
     closed_again(area)
-    items = []
+    items, toks = [], {}
     for f in sorted(ITEMS.glob("*.json")):
         try:
-            it = json.loads(f.read_text())
+            it, tok = qstore.load(f)
         except (json.JSONDecodeError, OSError):
             continue
+        toks[f] = tok
         if it.get("status") in LIVE and (not area or it.get("area") == area) and not it.get("key", "").startswith((f"{LEDGER_AREA}:pr:", "brain:")):
             items.append((f, it, msgs(it)))
     gone = set()
@@ -118,7 +122,8 @@ def main(area=None):
             drop["status"] = "stale"
             drop["updated"] = now
             drop.setdefault("history", []).append({"ts": now, "by": "dedupe", "event": f"duplicate of {keep['id']} (same {'key' if same_key(a, b) else 'Slack message'})"})
-            fdrop.write_text(json.dumps(drop, indent=2, ensure_ascii=False))
+            if not qstore.save(fdrop, drop, toks[fdrop], indent=2):   # changed meanwhile: leave it for the next pass
+                continue
             gone.add(fdrop)
             print(f"merged: {drop['id']} -> {keep['id']}")
 

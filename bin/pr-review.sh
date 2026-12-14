@@ -31,8 +31,21 @@ sed -e "s|{{NOW}}|$NOW|g" -e "s|{{N}}|$N|g" -e "s|{{AREA}}|$AREA|g" -e "s|{{PRDI
   --allowedTools "Read" "Glob" "Grep" "Edit($R/queue/items/**)" \
     ${(f)"$(/opt/homebrew/bin/python3 -I "$ROOT/bin/connectors.py" tools)"} \
   --disallowedTools "Bash" "Agent" || true
-# Mark this head reviewed only once the to-do exists, so a failed run is retried on the next pass.
-if [[ -f "$ROOT/queue/items/$AREA-pr-$N.json" ]]; then
+# Mark this head reviewed only when this run wrote the to-do (an item left from an earlier review doesn't count), and pin
+# the reviewed commit on its approve and merge steps in code, so they act on that commit only (Dec 11 review).
+ITEM="$ROOT/queue/items/$AREA-pr-$N.json"
+if [[ -f "$ITEM" && "$ITEM" -nt "$TMP" && "$HEAD" =~ ^[0-9a-f]{40}$ ]]; then
+  $PY -I - "$ROOT/bin" "$ITEM" "$HEAD" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import qstore
+def pin(it):
+    for s in it.get("steps") or []:
+        ex = s.get("execute") or {}
+        if ex.get("kind") in ("pr_approve", "pr_merge", "pr_request_changes", "pr_comment") and s.get("status", "todo") in ("todo", "failed"):
+            ex["head"] = sys.argv[3]
+qstore.update(sys.argv[2], pin)
+PY
   $PY -I -c 'import json,sys; from pathlib import Path; p=Path(sys.argv[1]); d=json.loads(p.read_text()) if p.exists() else {}; d[sys.argv[2]]=sys.argv[3]; p.write_text(json.dumps(d, indent=1))' \
     "$ROOT/state/pr-reviews.json" "$N" "$HEAD"
 fi

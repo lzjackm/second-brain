@@ -34,14 +34,30 @@ def pending_rows():
     (OUT / "pending-rows.json").write_text(json.dumps(meetings.open_pr_changes(), indent=1, ensure_ascii=False))
 
 
+# The ledger repo's tools/stale_rows.py, vendored after review (Dec 11 review: it was fetched from any configured ref and
+# run outside the sandbox, so anyone who could push to the ledger repo could run code here). The vendored copy runs;
+# an upstream change only queues a review (bin/fixes.py), it never runs unreviewed.
+VENDORED = ROOT / "bin" / "vendor" / "zpm_stale_rows.py"
+VENDORED_SHA = "4f10475a2aee2c12dd09aa555d4bea0fb3a09ae46f40b937ed7a11dcc786f2e0"
+
+
 def tool_path():
-    for ref in identity.LEDGER.get("tool_refs") or ["origin/main"]:  # where tools/stale_rows.py lives in the ledger repo
-        src = subprocess.run(["git", "-C", str(LEDGER), "show", f"{ref}:tools/stale_rows.py"], capture_output=True, text=True)
+    import hashlib
+    if not VENDORED.exists() or hashlib.sha256(VENDORED.read_bytes()).hexdigest() != VENDORED_SHA:
+        return None
+    for ref in identity.LEDGER.get("tool_refs") or ["origin/main"]:
+        src = subprocess.run(["git", "-C", str(LEDGER), "show", f"{ref}:tools/stale_rows.py"], capture_output=True)
         if src.returncode == 0:
-            tool = ROOT / "state" / "stale_rows.py"
-            tool.write_text(src.stdout)
-            return tool
-    return None
+            up = hashlib.sha256(src.stdout).hexdigest()
+            if up != VENDORED_SHA:
+                import fixes
+                fixes.queue("Review the ledger's updated stale_rows tool before vendoring it",
+                            f"tools/stale_rows.py at {ref} changed upstream (sha256 {up[:16]}); the brain keeps running the "
+                            f"reviewed copy in bin/vendor/zpm_stale_rows.py. Diff them, check the new code only reads (git show, "
+                            f"ls-tree) and writes nothing, then copy it over and update VENDORED_SHA in bin/ledger_freshness.py.",
+                            f"vendor:stale_rows:{up[:16]}", "ledger_freshness")
+            break
+    return VENDORED
 
 
 def newest_digest_ref():
@@ -171,14 +187,9 @@ def remedy(now):
 
 
 def stale_rows():
-    for ref in identity.LEDGER.get("tool_refs") or ["origin/main"]:  # where tools/stale_rows.py lives in the ledger repo
-        src = subprocess.run(["git", "-C", str(LEDGER), "show", f"{ref}:tools/stale_rows.py"], capture_output=True, text=True)
-        if src.returncode == 0:
-            break
-    else:
+    tool = tool_path()
+    if not tool:
         return
-    tool = ROOT / "state" / "stale_rows.py"
-    tool.write_text(src.stdout)
     r = subprocess.run([sys.executable, "-I", str(tool), "--ref", "origin/main", "--json"], capture_output=True, text=True,
                        env={**os.environ, "ZPM_ROOT": str(LEDGER)})  # the ledger tool's own variable name
     if r.returncode == 0:

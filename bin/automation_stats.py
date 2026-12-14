@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "bin"))
 import identity  # noqa: E402
 
-OWNER_JOBS = {"chat", "agent", "architect", "architect-verify", "revise", "learn", "edit", "execute", "execcall",
+OWNER_JOBS = {"chat", "agent", "architect", "architect-verify", "architect-write", "architect-docs", "architect-live", "architect-research", "revise", "learn", "edit", "execute", "execcall",
               "execedit", "execledger", "calendar", "source-snapshot"}
 OWNER_ITEM_BY = {"app", "claude-session", "owner", "chat", identity.OWNER}
 NOT_FEATURES = {"id", "open", "n", "theme", "tip", "type", "step", "card", "mode", "on"}   # ids, state and styling attributes
@@ -76,7 +76,7 @@ def automation(weeks=8, root=ROOT):
         t = parse(u.get("ts"))
         if t and t >= since:
             trig = u.get("trigger") or ("owner" if u.get("job") in OWNER_JOBS or (u.get("job") or "").startswith("architect") else "schedule")
-            out[week(t)]["runs_owner" if trig == "owner" else "runs_schedule"] += 1
+            out[week(t)]["runs_owner" if trig == "owner" else "runs_schedule"] += 1   # "auto" (app sweeps) counts as automation
     for a in jsonl(root / "log" / "actions.jsonl"):
         t = parse(a.get("ts"))
         if t and t >= since and a.get("action") == "do_step":
@@ -92,12 +92,44 @@ def automation(weeks=8, root=ROOT):
     return rows
 
 
+# Controls grouped into the features a person would name (Dec 11: a list of raw data-* attributes is not a feature
+# list, and dynamically built navigation hid every view). Unknown prefixes fall back to their own name.
+FAMILY = {"cs": "connector settings", "conn": "connectors", "mtg": "meetings", "agenda": "meetings", "arch": "architect",
+          "img": "architect", "syn": "synopsis", "fbx": "feedback", "trust": "automatic actions", "talk": "agent talk",
+          "ag": "agent", "chat": "ask", "ask": "ask", "snz": "snooze", "later": "snooze", "date": "snooze", "bulk": "bulk select",
+          "pick": "bulk select", "pal": "command palette", "palette": "command palette", "keys": "shortcuts sheet",
+          "menu": "step menu", "mact": "step menu", "step": "step actions", "copy": "copy draft", "compose": "new to-do",
+          "todo": "new to-do", "mastery": "learn", "teach": "learn", "ref": "learn", "more": "sidebar more", "show": "done list",
+          "report": "reports", "close": "reports", "card": "reports", "seg": "reports", "vote": "feedback", "why": "item details",
+          "ract": "row actions", "notes": "item details", "cmd": "command palette", "theme": "theme", "view": "navigation"}
+LEARN = {"lact", "lask", "lback", "lcmd", "lquiz", "lsend", "lside", "ltopic", "menu-learn"}
+
+
+def family(attr):
+    if attr in LEARN:
+        return "learn"
+    head = attr.split("-")[0]
+    return FAMILY.get(attr, FAMILY.get(head, head))
+
+
 def registry(html=None):
     """Controls and views the app offers, from its own source."""
     html = html if html is not None else (ROOT / "app" / "index.html").read_text()
     attrs = {a for a in re.findall(r"data-([a-z][a-z-]*)", html) if a not in NOT_FEATURES}
-    views = set(re.findall(r'data-view="([a-z-]+)"', html)) | set(re.findall(r'setView\("([a-z-]+)"\)', html))
+    views = set(re.findall(r'state\.view === "([a-z-]+)"', html)) | set(re.findall(r'setView\("([a-z-]+)"\)', html)) | {"progress"}
     return attrs, views
+
+
+def added_after(controls, since, root=ROOT):
+    """True when every control of a feature first appeared in app/index.html after `since`: it hasn't had a fair chance."""
+    import subprocess
+    for c in controls:
+        r = subprocess.run(["git", "-C", str(root), "log", "--reverse", "--format=%ct", "-S", f"data-{c}", "--", "app/index.html"],
+                           capture_output=True, text=True, timeout=20)
+        first = (r.stdout.split() or [""])[0]
+        if not first or datetime.fromtimestamp(int(first), identity.TZ) < since:
+            return False
+    return True
 
 
 def features(days=30, root=ROOT, html=None):
@@ -113,12 +145,20 @@ def features(days=30, root=ROOT, html=None):
         elif e.get("e") == "view" and e.get("to"):
             used["view:" + e["to"]] += 1
     attrs, views = registry(html)
-    rows = [{"feature": f"control:{a}", "uses": used.get(f"control:{a}", 0)} for a in sorted(attrs)] + \
-           [{"feature": f"view:{v}", "uses": used.get(f"view:{v}", 0)} for v in sorted(views)]
+    fams = defaultdict(lambda: {"uses": 0, "controls": []})
+    for a in sorted(attrs):
+        f = fams[family(a)]
+        f["uses"] += used.get(f"control:{a}", 0)
+        f["controls"].append(a)
+    rows = [{"feature": name, "uses": v["uses"], "controls": v["controls"]} for name, v in sorted(fams.items())] + \
+           [{"feature": f"view: {v}", "uses": used.get(f"view:{v}", 0)} for v in sorted(views)]
+    unused = [r for r in rows if r["uses"] == 0]
+    new = {r["feature"] for r in unused if r.get("controls") and added_after(r["controls"], since, root)}
     return {"days": days, "logging_since": first.isoformat() if first else None,
-            "unused": [r["feature"] for r in rows if r["uses"] == 0],
-            "rarely": [r for r in rows if 0 < r["uses"] <= 2],
-            "top": sorted(rows, key=lambda r: -r["uses"])[:10]}
+            "unused": [r["feature"] for r in unused if r["feature"] not in new],
+            "too_new": sorted(new),
+            "rarely": [{"feature": r["feature"], "uses": r["uses"]} for r in rows if 0 < r["uses"] <= 2],
+            "top": [{"feature": r["feature"], "uses": r["uses"]} for r in sorted(rows, key=lambda r: -r["uses"])[:10]]}
 
 
 if __name__ == "__main__":

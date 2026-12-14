@@ -14,6 +14,9 @@ import re
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import qstore  # noqa: E402
 from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -82,7 +85,7 @@ def main():
     sent = 0
     for f in sorted(ITEMS.glob("*.json")):
         try:
-            item = json.loads(f.read_text())
+            item, _tok = qstore.load(f)   # compare-and-swap below (bin/qstore.py)
         except (OSError, json.JSONDecodeError):
             continue
         if item.get("status") not in LIVE or item.get("type") == "meeting" or (area and item.get("area") != area):
@@ -99,7 +102,7 @@ def main():
                                              "text": f"{TAG} Fix to brain/style.md S10 and S16, changing nothing else: " + "; ".join(found) + "."})
         item["redraft_requested"] = ts
         item.setdefault("history", []).append({"ts": ts, "by": "brevity", "event": "sent back for S10/S16 limits"})
-        f.write_text(json.dumps(item, indent=1, ensure_ascii=False))
+        qstore.save(f, item, _tok, indent=1)   # skipped if the item changed meanwhile; next pass retries
         sent += 1
     print(f"sent back {sent}")
 

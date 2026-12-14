@@ -19,8 +19,15 @@ take_run_lock() {
   echo $$ > "$L/pid"
 }
 take_run_lock
-mkdir "state/pipeline-$AREA.lock" 2>/dev/null || { echo "pipeline already running"; exit 0; }
-trap 'rmdir "state/pipeline-$AREA.lock"; rm -rf "state/run-$AREA.lock"' EXIT
+# Same stale-holder rule as the run lock (Dec 11 review: a crash left this one held forever)
+PL="state/pipeline-$AREA.lock"
+if ! mkdir "$PL" 2>/dev/null; then
+  P=$(cat "$PL/pid" 2>/dev/null || echo 0)
+  if kill -0 "$P" 2>/dev/null; then echo "pipeline already running"; exit 0; fi
+  rm -rf "$PL"; mkdir "$PL" 2>/dev/null || { echo "pipeline already running"; exit 0; }
+fi
+echo $$ > "$PL/pid"
+trap 'rm -rf "state/pipeline-$AREA.lock" "state/run-$AREA.lock"' EXIT
 NOW=$(TZ=America/New_York date +%Y-%m-%dT%H:%M:%S%z | sed -E 's/([0-9]{2})([0-9]{2})$/\1:\2/')
 DATE=$(TZ=America/New_York date +%Y-%m-%d)
 RUN="pipe-$AREA-$(TZ=America/New_York date +%Y%m%d-%H%M)"
@@ -60,8 +67,12 @@ print(tpl)
 PY
   # Specialists research and propose; only the editor writes the queue. They may write only this run's proposal folder.
   SPEC_ALLOWED=(${ALLOWED:#Edit*} "Write($R/state/proposals/$RUN/**)" "Edit($R/state/proposals/$RUN/**)")
-  JB_UNITS=$(wc -l < "$F" | tr -d ' ') bin/_claude.sh "specialist-$SPEC-$AREA" "state/prompt-specialist-$SPEC-$AREA.md" --add-dir ${(z)SOURCE_DIRS} --allowedTools "${SPEC_ALLOWED[@]}"
+  # Specialists are independent (each writes only its own proposals), so they run side by side (Dec 11 review: run one
+  # after another they added up to ~10 minutes a pipeline). Each has its own run name, lock and log.
+  ( JB_UNITS=$(wc -l < "$F" | tr -d ' ') bin/_claude.sh "specialist-$SPEC-$AREA" "state/prompt-specialist-$SPEC-$AREA.md" --add-dir ${(z)SOURCE_DIRS} --allowedTools "${SPEC_ALLOWED[@]}" \
+    || echo "specialist $SPEC failed; the editor works from the proposals that exist" >&2 ) &
 done
+wait   # every specialist finishes before the editor reads the proposals
 
 # 4. The editor: the area's lead, with every proposal, the routed signals and the whole queue, decides what reaches the
 # owner, applies updates, checks coverage of DMs and mentions, and writes the synopsis (prompts/editor-mode.md).

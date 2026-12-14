@@ -12,7 +12,17 @@ TOP=$(git -C "$REPO" rev-parse --show-toplevel 2>/dev/null) || { echo "gitread: 
 for a in "$@"; do
   [[ "$a" =~ ^(-c|--config|--output|--ext-diff|--textconv|--exec|--upload-pack|-o|--open-files-in-pager|-O)(=|$) || "$a" == --output=* || "$a" == -O* ]] && { echo "gitread: $a not allowed" >&2; exit 2; }
 done
-[[ "$SUB" == branch && " $* " =~ " -(d|D|m|M|c|C|f)" ]] && { echo "gitread: branch changes not allowed" >&2; exit 2; }
+# branch: listing only. A bare name creates a branch, so every name must follow --list/--contains/--merged/--points-at.
+if [[ "$SUB" == branch ]]; then
+  prev=""
+  for a in "$@"; do
+    if [[ "$a" != -* && ! "$prev" =~ ^(--list|-l|--contains|--no-contains|--merged|--no-merged|--points-at|--format)$ && "$prev" != --format=* ]]; then
+      [[ "$prev" =~ ^(--list|-l)$ ]] || { echo "gitread: branch changes not allowed" >&2; exit 2; }
+    fi
+    [[ "$a" =~ ^-(d|D|m|M|c|C|f|u)$ || "$a" =~ ^--(delete|move|copy|force|set-upstream|unset-upstream|edit-description|create-reflog|track) ]] && { echo "gitread: branch changes not allowed" >&2; exit 2; }
+    prev="$a"
+  done
+fi
 NOTC=(); [[ "$SUB" =~ ^(log|show|diff|grep|blame)$ ]] && NOTC=(--no-textconv)
 [[ "$SUB" =~ ^(log|show|diff)$ ]] && NOTC+=(--no-ext-diff)
 exec git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c diff.external= -c core.pager=cat -c log.showSignature=false \
