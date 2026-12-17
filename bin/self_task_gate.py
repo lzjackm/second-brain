@@ -69,7 +69,7 @@ def sweep(area=None, dry=False):
         if dry:
             continue
         fixes.queue(it.get("title", it["id"]), spec(it), it.get("key") or it["id"], "self_task_gate", item=it["id"],
-                    not_before=it.get("snooze_until") or (it.get("due") and f"{it['due']}T09:00:00"))
+                    not_before=it.get("snooze_until") or (it.get("due") and (it["due"] if "T" in it["due"] else f"{it['due']}T09:00:00")))
         it["status"] = "done"
         it.setdefault("history", []).append({"ts": ts, "by": "self_task_gate",
                                              "event": "moved to the Claude Code fix queue: Claude's own work, not the owner's"})

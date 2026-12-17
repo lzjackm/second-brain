@@ -9,6 +9,8 @@ Every action is appended to log/actions.jsonl with the original and final draft 
 The owner's input, which distill reads.
 """
 
+from collections import deque
+from functools import lru_cache
 import json
 import secrets
 import threading
@@ -61,7 +63,7 @@ ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,159}$")   # item, step and area
 
 STICKY = {"snoozed", "delegated", "dismissed", "stale"}
 PENDING = {"todo", "queued", "failed"}
-ITEM_ACTIONS = {"note", "done_elsewhere", "waiting", "snooze", "delegate", "dismiss", "reopen", "ask", "feedback"}
+ITEM_ACTIONS = {"note", "done_elsewhere", "waiting", "snooze", "reschedule", "accept_due", "dismiss_due", "delegate", "dismiss", "reopen", "ask", "feedback"}
 STEP_ACTIONS = {"do_step", "step_done_elsewhere", "skip_step", "edit_step", "revise_step", "agent_step", "take_back", "apply_draft", "nudge", "talk"}
 AGENTS = ROOT / "agents"
 sys.path.insert(0, str(ROOT / "bin"))
@@ -76,6 +78,7 @@ import reply_gate  # noqa: E402  (the owner's presses: the only thing that lets 
 import self_task_gate  # noqa: E402  (Claude's own checks never reach the owner)
 import step_order  # noqa: E402
 import waiting_gate  # noqa: E402
+import due_gate  # noqa: E402
 import draft_gate  # noqa: E402  (a high-stakes draft shows what it read and the owner's position per point)
 import trust  # noqa: E402  (earned automatic actions: bin/trust.py)
 import automation_stats  # noqa: E402  (who starts the work; which features get used)
@@ -303,6 +306,7 @@ def executor_watch():
             ("self_task_gate", self_task_gate.sweep),  # Claude's own checks go to the fix queue (bin/self_task_gate.py)
             ("step_order", step_order.sweep),        # a step that waits on a later one never comes first (bin/step_order.py)
             ("waiting_gate", waiting_gate.sweep),    # Waiting holds only what the owner waits on (bin/waiting_gate.py)
+            ("due_gate", due_gate.sweep),            # a due time the owner set stays put; a run's change becomes a suggestion
             ("trust", lambda: trust.sweep(trusted_act, app_url=f"http://127.0.0.1:{PORT}")),   # earned kinds, owner switch on
             ("draft_gate", revise_gated)]
     while True:
@@ -365,24 +369,29 @@ def trust_view():
 _ITEMS_CACHE = {"sig": None, "at": 0.0, "body": b"", "tag": ""}
 
 
+_ITEMS_LOCK = threading.Lock()
+
+
 def items_body():
-    """The queue as the app shows it, rebuilt only when an item file changed or a minute passed (stale flags depend on
-    the clock). Dec 11 review: every 8-second poll re-read, re-checked and re-serialized all 356 items (~52 ms) just
-    to answer 304."""
+    """A quiet sync advances cursors on disk without changing the queue shown in the browser."""
     import time
-    sig = tuple(sorted((f.name, st.st_mtime_ns, st.st_size) for f in ITEMS.glob("*.json") for st in [f.stat()]))
-    c = _ITEMS_CACHE
-    if c["sig"] == sig and time.time() - c["at"] < 60:
-        return c["body"], c["tag"]
-    body = json.dumps([slim({**i, "stale": stale_info(i), "checks": safe_checks(i)}) for i in load_items()], ensure_ascii=False).encode()
-    sig = tuple(sorted((f.name, st.st_mtime_ns, st.st_size) for f in ITEMS.glob("*.json") for st in [f.stat()]))  # after any writes load_items made
-    c.update(sig=sig, at=time.time(), body=body, tag='"' + hashlib.sha1(body).hexdigest()[:16] + '"')
-    return body, c["tag"]
+    with _ITEMS_LOCK:
+        sig = tuple(sorted((f.name, st.st_mtime_ns, st.st_size) for f in ITEMS.glob("*.json") for st in [f.stat()]))
+        c = _ITEMS_CACHE
+        if c["sig"] == sig and time.monotonic() - c["at"] < 60:
+            return c["body"], c["tag"]
+        items = sorted(load_items(), key=lambda i: i["id"])
+        body = json.dumps([slim({**i, "stale": stale_info(i), "checks": safe_checks(i)}) for i in items
+                           if i.get("type") != "meeting"], ensure_ascii=False).encode()
+        # Keep the pre-read signature. A concurrent change or normalization will invalidate it next poll.
+        tag = '"' + hashlib.sha1(body).hexdigest()[:16] + '"'
+        c.update(sig=sig, at=time.monotonic(), body=body, tag=tag)
+        return body, tag
 
 
 def slim(item):
     """What the app shows: item history, each step's basis and the made_by stamps stay on disk (agents read them there)."""
-    out = {k: v for k, v in item.items() if k not in ("history", "made_by")}
+    out = {k: v for k, v in item.items() if k not in ("history", "made_by", "synced_at", "full_synced_at")}
     out["steps"] = [{**{k: v for k, v in s.items() if k not in ("basis", "made_by")},
                      **({"new_recipient": True} if s.get("status", "todo") in PENDING and press.new_recipient(item, s) else {}),
                      # what the owner is looking at: a press must name it, so a step changed during the undo window is
@@ -760,6 +769,22 @@ def _act(item_id, body):
             item["status"] = "snoozed"
             until = parse(body.get("snooze_until") or "")   # the picker sends ET wall time; anything unreadable or past means 8 AM tomorrow
             item["snooze_until"] = until.isoformat(timespec="seconds") if until and until > datetime.now(ET) else next_morning()
+        elif action == "reschedule":
+            # Dec 17 (comms feedback): move the due time but keep the item in Needs me. The owner's due time is kept in
+            # due_by_owner, which bin/due_gate.py restores if a run changes `due` (the run's date becomes a suggestion).
+            when = parse(body.get("due") or "")   # the picker sends ET wall time
+            if not when:
+                return 400, {"error": "Pick a date and time"}
+            item["due"] = item["due_by_owner"] = when.isoformat(timespec="seconds")
+            item.pop("due_suggestion", None)
+        elif action == "accept_due":
+            sug = (item.get("due_suggestion") or {}).get("due")
+            if not sug:
+                return 409, {"error": "No suggested date to accept"}
+            item["due"] = item["due_by_owner"] = sug
+            item.pop("due_suggestion", None)
+        elif action == "dismiss_due":
+            item.pop("due_suggestion", None)
         elif action == "delegate":
             who = (body.get("who") or "").strip()
             if not who:
@@ -900,6 +925,9 @@ def apply_queue_update(source_id, step, ts):
             it.setdefault("notes", []).append({"ts": ts, "text": o.get("text", ""), "action": "meeting", "redraft": False})
         elif o["op"] == "due":
             it["due"] = o.get("due")
+            if it.get("due_by_owner"):              # the owner pressed this update, so it is the owner's date now
+                it["due_by_owner"] = it["due"]
+                it.pop("due_suggestion", None)
         elif o["op"] == "step_done":
             s = next((x for x in ss if x.get("id") == o.get("step_id")), None)
             if not s or is_owner(s.get("owner")) or s.get("status", "todo") not in PENDING:
@@ -1336,22 +1364,32 @@ def arch_busy(q):
                         or (datetime.now(ET) - p).total_seconds() < 90)
 
 
-def arch_progress(qid, since):
-    """What the running turn has looked at so far, from its traces: the last steps, newest last."""
-    p = parse(since)
-    steps, phase = [], "Searching"
-    for name, label in ((f"architect-lane-docs-{qid}-", "Searching docs and code"), (f"architect-lane-docs1-{qid}-", "Searching docs and code"),
-                        (f"architect-lane-docs2-{qid}-", "Searching docs and code"), (f"architect-lane-live-{qid}-", "Searching Slack and Drive"),
-                        (f"architect-lane-live1-{qid}-", "Searching Slack and Drive"), (f"architect-lane-live2-{qid}-", "Searching Slack and Drive"),
-                        (f"architect-{qid}-", "Writing the answer"), (f"architect-verify-{qid}-", "Checking every claim")):
-        traces = [f for f in (ROOT / "logs").glob(f"{name}*.log.trace.jsonl") if p and f.stat().st_mtime >= p.timestamp() - 5]
-        if not traces:
-            continue
-        phase = label
-        for line in max(traces, key=lambda f: f.stat().st_mtime).read_text().splitlines():
+_TRACE_LOCK = threading.Lock()
+
+
+@lru_cache(maxsize=32)
+def _trace_cursor(path, generation):
+    return {}
+
+
+def arch_trace(path, generation=None):
+    """Parse only completed, newly appended trace lines. A retry can replace the same file."""
+    with _TRACE_LOCK, path.open("rb") as f:
+        cursor = _trace_cursor(path, generation)
+        st = os.fstat(f.fileno())
+        if cursor.get("inode") != st.st_ino or st.st_size < cursor.get("size", 0) or (
+                st.st_size == cursor.get("size") and st.st_mtime_ns != cursor.get("mtime")):
+            cursor.clear()
+        f.seek(cursor.get("offset", 0))
+        count, steps = cursor.get("count", 0), deque(cursor.get("steps", ()), maxlen=8)
+        offset = f.tell()
+        for line in f:
+            if not line.endswith(b"\n"):
+                break
+            offset += len(line)
             try:
                 ev = json.loads(line)
-            except json.JSONDecodeError:
+            except (json.JSONDecodeError, UnicodeDecodeError):
                 continue
             if ev.get("type") != "assistant":
                 continue
@@ -1361,11 +1399,42 @@ def arch_progress(qid, since):
                 tool, inp = c["name"].split("__")[-1], c.get("input") or {}
                 arg = inp.get("pattern") or inp.get("query") or inp.get("file_path") or inp.get("url") or inp.get("command") or inp.get("path") or ""
                 arg = str(arg).replace(str(ROOT / "state" / "snapshots" / "sa") + "/", "").replace(str(Path.home()), "~")
+                count += 1
                 steps.append(f"{ARCH_TOOL_LABEL.get(tool, tool)}: {arg[:90]}")
-    return {"phase": phase, "steps": steps[-8:], "count": len(steps), "since": since}
+        cursor.update(inode=st.st_ino, size=st.st_size, mtime=st.st_mtime_ns, offset=offset, count=count, steps=list(steps))
+        return count, cursor["steps"]
 
 
-def arch_get(qid):
+def arch_progress(qid, since):
+    """What the running turn has looked at so far, from its traces: the last steps, newest last."""
+    p = parse(since)
+    steps, phase, count = [], "Searching", 0
+    for name, label in ((f"architect-lane-docs-{qid}-", "Searching docs and code"), (f"architect-lane-docs1-{qid}-", "Searching docs and code"),
+                        (f"architect-lane-docs2-{qid}-", "Searching docs and code"), (f"architect-lane-live-{qid}-", "Searching Slack and Drive"),
+                        (f"architect-lane-live1-{qid}-", "Searching Slack and Drive"), (f"architect-lane-live2-{qid}-", "Searching Slack and Drive"),
+                        (f"architect-{qid}-", "Writing the answer"), (f"architect-verify-{qid}-", "Checking every claim")):
+        # Resolve only this job's current trace, even with years of logs on disk.
+        current = STATE / f"{name[:-1]}.current"
+        try:
+            generation = current.stat().st_mtime_ns
+            if not p or generation / 1e9 < p.timestamp():
+                continue
+            log = Path(current.read_text().strip()).name
+            if not re.fullmatch(re.escape(name) + r"\d{8}-\d{4}-\d+\.log", log):
+                continue
+            trace = ROOT / "logs" / (log + ".trace.jsonl")
+            if trace.is_symlink():
+                continue
+            n, recent = arch_trace(trace, generation)
+        except (OSError, UnicodeError):
+            continue
+        phase = label
+        count += n
+        steps.extend(recent)
+    return {"phase": phase, "steps": steps[-8:], "count": count, "since": since}
+
+
+def arch_load(qid):
     path = ARCH / f"{qid}.json"
     if not qid.replace("-", "").isalnum() or not path.exists():
         return None
@@ -1376,6 +1445,18 @@ def arch_get(qid):
         t.pop("pending", None)
         t["error"] = t.get("error") or "The run stopped without an answer. Ask again to retry."
         write_json(path, {k: v for k, v in q.items() if k != "busy"})
+    return q
+
+
+def arch_get(qid, progress_turns=None):
+    q = arch_load(qid)
+    if not q:
+        return None
+    if q["busy"]:
+        t = q["turns"][-1]
+        q["progress"] = arch_progress(qid, t.get("pending"))
+        if progress_turns == len(q["turns"]):
+            return {"id": qid, "progress": q["progress"], "draft": t.get("draft"), "busy": True}
     architect, checks = fresh("architect"), fresh("checks")
     for turn in q["turns"]:   # recomputed on read, so older answers follow the current rules (badge, marks, counts)
         f = turn.get("final")
@@ -1389,21 +1470,45 @@ def arch_get(qid):
                     e["owner"] = m
             f["confidence"], f["confidence_why"] = architect.confidence(f)
             f["segments"], f["counts"] = architect.segments(f), architect.counts(f)
-    if q["busy"]:
-        q["progress"] = arch_progress(qid, t.get("pending"))
     return q
 
 
+_ARCH_SUMMARIES = {}
+
+
 def arch_list():
-    out = []
+    """Reuse finished summaries only. Busy turns must recheck process locks even when their files are unchanged."""
+    global _ARCH_SUMMARIES
+    out, cache = [], {}
+    architect, checks = fresh("architect"), fresh("checks")
+    rules = (_MODS.get("architect"), _MODS.get("checks"))
+    previous = _ARCH_SUMMARIES
     for f in sorted(ARCH.glob("*.json")):
-        q = arch_get(f.stem)
+        try:
+            st = f.stat()
+        except FileNotFoundError:
+            continue
+        key = (f, st.st_ino, st.st_mtime_ns, st.st_size, rules)
+        if key in previous:
+            cache[key] = previous[key]
+            if cache[key]:
+                out.append(cache[key])
+            continue
+        q = arch_load(f.stem)
         if not q or q.get("archived"):
+            cache[key] = None
             continue
         t = q["turns"][-1]
+        final = t.get("final")
+        if final and final.get("kind") != "message":
+            final["unconfirmed"] = checks.architect_claims(final.get("claims"))
+            final["confidence"], _ = architect.confidence(final)
         out.append({"id": q["id"], "question": q["turns"][0]["question"][:400], "context": q.get("context", ""), "busy": q["busy"],
                     "turns": len(q["turns"]), "confidence": (t.get("final") or {}).get("confidence"), "error": bool(t.get("error")),
                     "rating": (q.get("feedback") or [{}])[-1].get("rating"), "updated": q.get("updated") or q["created"]})
+        if not q["busy"]:
+            cache[key] = out[-1]
+    _ARCH_SUMMARIES = cache
     return sorted(out, key=lambda x: x["updated"], reverse=True)
 
 
@@ -1422,8 +1527,8 @@ def arch_post(qid, body):
         text = (body.get("question") or "").strip()
         if not text:
             return 400, {"error": "Paste the question"}
-        words = "-".join("".join(c if c.isalnum() else " " for c in text.lower()).split()[:6])[:40] or "question"
-        qid = f"{datetime.now(ET).strftime('%m%d-%H%M')}-{words}"
+        words = "-".join(re.findall(r"[a-z0-9]+", text.lower())[:6])[:40] or "question"
+        qid = f"{datetime.now(ET).strftime('%m%d-%H%M')}-{words}-{uuid.uuid4().hex[:12]}"
         q = {"id": qid, "created": now(), "context": (body.get("context") or "").strip()[:300], "status": "working", "feedback": [],
              "turns": [{"question": text[:6000], "depth": depth, "ts": now(), "pending": now(), "images": arch_images(body)}]}
         write_json(ARCH / f"{qid}.json", q)
@@ -1607,7 +1712,8 @@ class Handler(BaseHTTPRequestHandler):
             qs = dict(x.split("=", 1) for x in (self.path.split("?", 1)[1:] or [""])[0].split("&") if "=" in x)
             return self.send(200, meetings_week(qs.get("week")))
         if path.startswith("/api/architect/"):
-            q = arch_get(path.split("/")[3])
+            poll = re.fullmatch(r"progress=(\d{1,8})", self.path.partition("?")[2])
+            q = arch_get(path.split("/")[3], int(poll[1]) if poll else None)
             return self.send(200, q) if q else self.send(404, {"error": "not found"})
         if path == "/api/learn":
             return self.send(200, {"topics": learn_list()})

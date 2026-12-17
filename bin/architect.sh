@@ -27,71 +27,78 @@ READ=(
 DENY=("Edit" "Write" "NotebookEdit" "Bash(gh pr create:*)" "Bash(gh pr comment:*)" "Bash(gh pr merge:*)" "Bash(gh issue create:*)" "Bash(gh issue comment:*)" "Agent")
 DIRS=(${(f)"$($PY -I -c 'import json,os,sys; m=(json.load(open(sys.argv[1])).get("modules") or {}).get("architect") or {}; print("\n".join(os.path.expanduser(d) for d in m.get("search_dirs") or ["~/Projects"]))' "$ROOT/config/brain.json")"})
 A="$ROOT/state/prompt-architect-$ID.md"; V="$ROOT/state/prompt-architect-verify-$ID.md"
+# A skipped or failed stage must never reuse an older log. The runner records
+# the exact path in .current, including after its own retry.
+run_stage() {
+  local name="$1" current="$ROOT/state/$1.current" before
+  before=$(cat "$current" 2>/dev/null || true)
+  RESULT=""
+  if "$ROOT/bin/_claude.sh" "$@"; then
+    RESULT=$(cat "$current" 2>/dev/null || true)
+    [[ "$RESULT" != "$before" && "${RESULT:h}" == "$ROOT/logs" && "${RESULT:t}" == "$name-"*.log && -f "$RESULT" ]] || RESULT=""
+  fi
+}
+
 # Message mode (Nov 27): draft a broadcast or update in one run, every search in one parallel round, then code checks.
-MODE=$($PY -I -c 'import json,sys; t=json.load(open(sys.argv[1]))["turns"][-1]; print(t.get("depth",""))' "$ROOT/architect/$ID.json")
-if [[ "$MODE" == message ]]; then
+DEPTH=$($PY -I -c 'import json,sys; t=json.load(open(sys.argv[1]))["turns"][-1]; print("revise" if t.get("kind")=="revise" and t.get("depth")!="message" else t.get("depth",""))' "$ROOT/architect/$ID.json")
+if [[ "$DEPTH" == message ]]; then
   M="$ROOT/state/prompt-architect-message-$ID.md"
   $PY -I "$ROOT/bin/architect.py" message-prompt "$ID" "$M"
-  S=$(date +%s)
-  JB_UNITS=1 "$ROOT/bin/_claude.sh" "architect-$ID" "$M" --add-dir "${DIRS[@]}" --allowedTools "${READ[@]}" --disallowedTools "${DENY[@]}" || true
-  ALOG=$(ls -t "$ROOT"/logs/architect-$ID-*.log 2>/dev/null | grep -v "/architect-verify-" | head -1 || true)
-  (( $(stat -f %m "$ALOG" 2>/dev/null || echo 0) >= S )) || ALOG=""
+  JB_UNITS=1 run_stage "architect-$ID" "$M" --add-dir "${DIRS[@]}" --allowedTools "${READ[@]}" --disallowedTools "${DENY[@]}"
+  ALOG="$RESULT"
   $PY -I "$ROOT/bin/architect.py" message-apply "$ID" "$ALOG"
   exit 0
 fi
 if [[ -n "${ARCH_ALOG:-}" && -f "$ARCH_ALOG" ]]; then
   ALOG="$ARCH_ALOG"   # resume: check and apply an answer that already ran (ARCH_ALOG=<its log>)
 else
-  # Thorough answers: code searches the snapshots, then two lanes research in parallel, each with only its own brief
-  # (docs: snapshots, repos, GitHub; live: Slack, Drive, the tracker), and the writer below works from their findings.
-  DEPTH=$($PY -I -c 'import json,sys; t=json.load(open(sys.argv[1]))["turns"][-1]; print("" if t.get("kind")=="revise" else t.get("depth",""))' "$ROOT/architect/$ID.json")
   if [[ "$DEPTH" == "exhaustive" ]]; then
     DIG="$ROOT/state/sa-digest-$ID.md"
-    $PY -I "$ROOT/bin/sa_search.py" "$ID" "$DIG" || : > "$DIG"
-    LANES=(${(f)"$($PY -I "$ROOT/bin/architect.py" lanes "$ID")"})   # "docs", then "live" or "live1 1,2,3" and "live2 4,5"
-    rm -f "$ROOT"/state/sa-lane-*-$ID.json(N)   # (N): no match is fine (zsh aborts the script otherwise, Nov 20)
-    for SPEC in "${LANES[@]}"; do
-      L=${SPEC%% *}; QS=${SPEC#* }; [[ "$QS" == "$L" ]] && QS=""
-      $PY -I "$ROOT/bin/architect.py" lane-prompt "$ID" "$L" "$ROOT/state/prompt-architect-lane-$L-$ID.md" "$DIG" "$QS"
-      if [[ "$L" == docs* ]]; then
-        ( JB_NO_CONNECTORS=1 "$ROOT/bin/_claude.sh" "architect-lane-$L-$ID" "$ROOT/state/prompt-architect-lane-$L-$ID.md" --add-dir "${DIRS[@]}" --allowedTools "${READ[@]}" --disallowedTools "${DENY[@]}" || true
-          $PY -I "$ROOT/bin/architect.py" lane-save "$ID" "$L" "$(ls -t "$ROOT"/logs/architect-lane-$L-$ID-*.log 2>/dev/null | head -1)" ) &
-      else
-        ( "$ROOT/bin/_claude.sh" "architect-lane-$L-$ID" "$ROOT/state/prompt-architect-lane-$L-$ID.md" --allowedTools "${READ[@]}" --disallowedTools "${DENY[@]}" || true
-          $PY -I "$ROOT/bin/architect.py" lane-save "$ID" "$L" "$(ls -t "$ROOT"/logs/architect-lane-$L-$ID-*.log 2>/dev/null | head -1)" ) &
+    LANES=(${(f)"$($PY -I "$ROOT/bin/architect.py" lanes "$ID")"})
+    rm -f "$ROOT"/state/sa-lane-{docs,docs1,docs2,live,live1,live2}-$ID.json
+    # Only docs need the local digest. Live research can start while it is built.
+    for GROUP_NAME in live docs; do
+      if [[ "$GROUP_NAME" == docs ]]; then
+        $PY -I "$ROOT/bin/sa_search.py" "$ID" "$DIG" || print -r -- "Search incomplete. Look up the terms directly." > "$DIG"
       fi
+      for SPEC in "${LANES[@]}"; do
+        L=${SPEC%% *}; QS=${SPEC#* }; [[ "$QS" == "$L" ]] && QS=""
+        [[ "$L" == "$GROUP_NAME"* ]] || continue
+        (
+          NAME="architect-lane-$L-$ID"
+          EXTRA=()
+          if [[ "$L" == docs* ]]; then
+            export JB_NO_CONNECTORS=1
+            EXTRA=(--strict-mcp-config --add-dir "${DIRS[@]}")
+          fi
+          $PY -I "$ROOT/bin/architect.py" lane-prompt "$ID" "$L" "$ROOT/state/prompt-$NAME.md" "$DIG" "$QS"
+          run_stage "$NAME" "$ROOT/state/prompt-$NAME.md" "${EXTRA[@]}" --allowedTools "${READ[@]}" --disallowedTools "${DENY[@]}"
+          $PY -I "$ROOT/bin/architect.py" lane-save "$ID" "$L" "$RESULT"
+        ) &
+      done
     done
     wait
   fi
   $PY -I "$ROOT/bin/architect.py" prompt "$ID" "$A"
-  S=$(date +%s)
   if [[ "$DEPTH" == "exhaustive" ]]; then
-    # The lanes did the research: the writer only reads (the voice file, the findings) and writes, about a minute.
-    JB_NO_CONNECTORS=1 JB_UNITS=1 "$ROOT/bin/_claude.sh" "architect-$ID" "$A" --tools Read --strict-mcp-config --allowedTools Read || true
+    JB_NO_CONNECTORS=1 JB_UNITS=1 run_stage "architect-$ID" "$A" --tools Read --strict-mcp-config --allowedTools Read
   else
-    JB_UNITS=1 "$ROOT/bin/_claude.sh" "architect-$ID" "$A" --add-dir "${DIRS[@]}" "$HOME/.claude/projects/${HOME//[\/.]/-}/memory" --allowedTools "${READ[@]}" --disallowedTools "${DENY[@]}" || true
+    JB_UNITS=1 run_stage "architect-$ID" "$A" --add-dir "${DIRS[@]}" "$HOME/.claude/projects/${HOME//[\/.]/-}/memory" --allowedTools "${READ[@]}" --disallowedTools "${DENY[@]}"
   fi
-  ALOG=$(ls -t "$ROOT"/logs/architect-$ID-*.log 2>/dev/null | grep -v "/architect-verify-" | head -1 || true)
-  (( $(stat -f %m "$ALOG" 2>/dev/null || echo 0) >= S )) || ALOG=""
+  ALOG="$RESULT"
   [[ -n "$ALOG" ]] && $PY -I "$ROOT/bin/architect.py" draft "$ID" "$ALOG" || true
 fi
 VLOG=""
 if [[ -n "$ALOG" ]]; then
   $PY -I "$ROOT/bin/architect.py" verify-prompt "$ID" "$ALOG" "$V"
   if [[ -s "$V" ]]; then
-    S2=$(date +%s)
-    JB_UNITS=1 "$ROOT/bin/_claude.sh" "architect-verify-$ID" "$V" --add-dir "${DIRS[@]}" --allowedTools "${READ[@]}" --disallowedTools "${DENY[@]}" || true
-    VLOG=$(ls -t "$ROOT"/logs/architect-verify-$ID-*.log 2>/dev/null | head -1 || true)
-    (( $(stat -f %m "$VLOG" 2>/dev/null || echo 0) >= S2 )) || VLOG=""
-    # No checked result (timed out, stalled, crashed): check again once before the answer is published unchecked
-    # (Dec 1: a verify run died in a lid-close sleep and every sentence showed "Not checked against a source").
-    if ! $PY -I "$ROOT/bin/architect.py" has-result "$VLOG"; then
-      echo "architect $ID: source check returned nothing, running it again" >&2
-      S2=$(date +%s)
-      JB_UNITS=1 "$ROOT/bin/_claude.sh" "architect-verify-$ID" "$V" --add-dir "${DIRS[@]}" --allowedTools "${READ[@]}" --disallowedTools "${DENY[@]}" || true
-      VLOG=$(ls -t "$ROOT"/logs/architect-verify-$ID-*.log 2>/dev/null | head -1 || true)
-      (( $(stat -f %m "$VLOG" 2>/dev/null || echo 0) >= S2 )) || VLOG=""
-    fi
+    # One retry total, including stalls or a missing connector session.
+    for attempt in 1 2; do
+      JB_NO_RETRY=1 JB_UNITS=1 run_stage "architect-verify-$ID" "$V" --add-dir "${DIRS[@]}" --allowedTools "${READ[@]}" --disallowedTools "${DENY[@]}"
+      VLOG="$RESULT"
+      if $PY -I "$ROOT/bin/architect.py" has-result "$VLOG"; then break; fi
+      if (( attempt == 1 )); then echo "architect $ID: source check returned nothing, retrying" >&2; fi
+    done
   fi
 fi
 OUT=$($PY -I "$ROOT/bin/architect.py" apply "$ID" "$ALOG" "$VLOG")

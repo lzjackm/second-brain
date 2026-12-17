@@ -29,7 +29,7 @@ class Confidence(unittest.TestCase):
     """Confidence from the checker's results (Nov 18), not the model's self-rating."""
 
     def final(self, outcomes, unconfirmed=0, answered=("yes",), verified=True):
-        return {"verified": verified, "claims": [{"outcome": o, "shareable": True} for o in outcomes],
+        return {"verified": verified, "claims": [{"outcome": o, "shareable": True, "sources": [{"ref": "spec.md"}]} for o in outcomes],
                 "unconfirmed": [{}] * unconfirmed, "questions": [{"answered": a} for a in answered]}
 
     def test_high_when_everything_holds(self):

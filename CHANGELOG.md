@@ -2,6 +2,23 @@
 
 Releases of the second-brain template. Run `/update-brain` to pull one in.
 
+## v0.5.18 (2026-12-17)
+
+- **Reschedule without leaving Needs me.** Press `p`, use the row's hover button, the item menu, or select several items. It moves the item's due date and time with the same picker as Snooze (in 3 hours, tomorrow 9 AM, next Monday 9 AM, or type a time), and the item stays in Needs me.
+- **Needs me is in date order:** Overdue, then Today by time, then Upcoming by date, then items with no date by priority. Waiting keeps its order.
+- **Due tags show the time** when there is one: "Today 2:00 PM", "Tomorrow 9:00 AM", "Overdue · 9:00 AM".
+- **Due times you set stay put.** A time you reschedule to is recorded as yours. If a run changes it, `bin/due_gate.py` puts yours back and keeps the run's date as a suggestion: the item page shows "Suggested: …" with Accept and Keep mine. Items you never rescheduled work as before.
+- **Faster queue.** Moving through the list and filtering reuse the sorted rows and update the selection in place. In an offline benchmark with 356 items, the time to show the next item fell from about 830 ms to about 17 ms (p95). Quiet sync timestamps no longer change the queue's response, and Performance loads its secondary reports when opened.
+- **Architect:**
+  - Finished question summaries are cached and progress is polled in smaller steps.
+  - Live research starts alongside the local search.
+  - The writer gets compact findings, and verification is capped at two attempts.
+  - It drops stale research, keeps the original question through revisions, and flags missing evidence, invalid verdicts, mismatched numbers and unanswered numbered questions.
+- **Cheaper syncs:** the thread pre-check skips items that are due a full sync anyway, unless they hold a reply for the shadow study.
+- **Fixes:**
+  - A docs link with a section anchor (`#L40`) is no longer read as a Slack channel when the Architect grades its sources. Published docs count as primary.
+  - Stale checks and the fix queue read due times as well as dates.
+
 ## v0.5.17 (2026-12-14)
 
 - **Test fix:** two trust tests read your real action log instead of a temporary one, so they failed on any brain with real presses. The app was unaffected.

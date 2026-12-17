@@ -8,7 +8,9 @@ A question lives in architect/<id>.json; each follow-up is a new turn with its o
 """
 import collections
 import json
+import os
 import re
+import tempfile
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -32,7 +34,18 @@ def load(i):
 
 def save(q):
     q["updated"] = now()
-    (DIR / f"{q['id']}.json").write_text(json.dumps(q, indent=2, ensure_ascii=False))
+    write_json(DIR / f"{q['id']}.json", q)
+
+
+def write_json(path, data):
+    # Progress polling and the live lane can read while we publish a draft or findings.
+    fd, tmp = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(data, f, indent=1, ensure_ascii=False)
+        os.replace(tmp, path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
 
 
 def last_json(text):
@@ -44,9 +57,22 @@ def last_json(text):
     return None
 
 
+def revision_chain(q, turn):
+    """Original client turn through successive edits, including this turn."""
+    chain = [turn]
+    limit = len(q["turns"])
+    while turn.get("kind") == "revise":
+        index = turn.get("revises")
+        if type(index) is not int or not 0 <= index < limit:
+            raise ValueError("invalid revision chain")
+        limit = index
+        turn = q["turns"][index]
+        chain.append(turn)
+    return list(reversed(chain))
+
+
 def client_q(q, turn):
-    """The client's message a turn answers: a revision answers the same message as the turn it revises."""
-    return q["turns"][turn["revises"]]["question"] if turn.get("kind") == "revise" else turn["question"]
+    return revision_chain(q, turn)[0]["question"]
 
 
 
@@ -135,7 +161,10 @@ def sa_fill(tpl):
     n = len(auth)
     gh = m.get("github") or []
     cf = m.get("conflicts_file")
-    tpl = tpl.replace("{{LIVE_READ}}", live_read_note()).replace("{{LENGTH_BUDGET}}", length_budget())
+    if "{{LIVE_READ}}" in tpl:
+        tpl = tpl.replace("{{LIVE_READ}}", live_read_note())
+    if "{{LENGTH_BUDGET}}" in tpl:
+        tpl = tpl.replace("{{LENGTH_BUDGET}}", length_budget())
     return (tpl.replace("{{SA_SOURCES}}", "\n".join(f"{i}. {a}" for i, a in enumerate(auth, 1)))
             .replace("{{SA_NEXT}}", str(n + 1)).replace("{{SA_NEXT1}}", str(n + 2)).replace("{{SA_NEXT2}}", str(n + 3))
             .replace("{{SA_GITHUB}}", (" (" + ", ".join(f"`gh pr list -R {r} --search \"<terms>\" --state all`" for r in gh) + ", `gh issue list`)") if gh else "")
@@ -165,16 +194,25 @@ def secondary_only(c):
     """Every source is Slack, Drive or a ledger: secondary under the owner's source order (code, ADRs, specs and the
     published docs are primary)."""
     srcs = c.get("sources") or []
-    return bool(srcs) and all(SECONDARY.search(f"{x.get('label', '')} {x.get('ref', '')}") for x in srcs)
+    return bool(srcs) and all(isinstance(x, dict) and SECONDARY.search(f"{x.get('label', '')} {checks.source_ref(x)}") for x in srcs)
+
+
+def sourced(c):
+    sources = c.get("sources") or []
+    return bool(sources) and all(isinstance(s, dict) and isinstance(s.get("ref"), str) and s["ref"].strip()
+                                 for s in sources) and not c.get("missing_findings")
 
 
 def claim_level(c):
     """high: confirmed against code, an ADR, a spec or the published docs. medium: confirmed, but only in Slack, Drive
     or a ledger. low: refuted, unsupported, or never checked."""
     o = c.get("outcome")
-    if o not in ("confirmed", "revised"):   # missing, unchecked or unknown: never shown as confirmed
+    if o not in ("confirmed", "revised") or not sourced(c):
         return "low"
     return "medium" if secondary_only(c) else "high"
+
+
+FIGURE = re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*%?(?!\w)")
 
 
 def segments(final):
@@ -198,9 +236,9 @@ def segments(final):
     for sp in final.get("spans") or []:
         t = (sp.get("text") or "").strip()
         for i, p in enumerate(parts):
-            if t and t in p or (p.strip() and p.strip() in t):
+            if t and (t == p.strip() or t == LABEL.sub("", p).strip() or (p.strip() and p.strip() in t)):
                 hits[i] += [c for c in claims if c.get("id") in (sp.get("claims") or [])]
-    if not any(hits.values()):
+    if not final.get("spans") and not final.get("review_gaps"):
         for c in claims:
             cw = _words(c.get("text"))
             nums = set(re.findall(r"\d[\d.,]*", c.get("text") or ""))
@@ -226,13 +264,19 @@ def segments(final):
         if cs:
             worst = min(cs, key=lambda c: rank[claim_level(c)])
             lv = claim_level(worst)
-            src = (worst.get("sources") or [{}])[0]
+            src = next((s for s in worst.get("sources") or [] if isinstance(s, dict)), {})
             why = {"low": worst.get("review") or ("Not checked against a source" if worst.get("outcome") is None else "No source backs this"),
                    "medium": "Only in " + (src.get("label") or "Slack or Drive"),
                    "high": "Confirmed in " + (src.get("label") or "a primary source")}[lv]
+            # A rewrite can change a number while still pointing to the original claim.
+            figures = set(FIGURE.findall(LABEL.sub("", p)))
+            evidence = " ".join(str(c.get("text") or "") for c in cs)
+            if figures and evidence.strip() and figures - set(FIGURE.findall(evidence)):
+                out.append({"text": p, "level": "low", "why": "Number missing from linked claims", "gap": True})
+                continue
             out.append({"text": p, "level": lv, "why": why[:220], "ref": src.get("ref"), "claims": [c.get("id") for c in cs]})
-        elif final.get("spans") and not verdict(p) and re.search(r"\d|\b(will|is|are|has|planned|live|supports?)\b", LABEL.sub("", p), re.I):
-            out.append({"text": p, "level": "low", "why": "The writer cited no source for this"})
+        elif (final.get("spans") or final.get("review_gaps")) and not verdict(p) and re.search(r"\d|\b(will|is|are|has|planned|live|supports?)\b", LABEL.sub("", p), re.I):
+            out.append({"text": p, "level": "low", "why": "The writer cited no source for this", "gap": True})
         else:
             out.append({"text": p})
     return out
@@ -437,7 +481,7 @@ def confidence(final):
     high: every claim the answer rests on confirmed against its source and backed by an ADR, spec or code; nothing
           refuted; sources agree; every client question answered.
     low:  a claim it rests on refuted or unsupported, or a client question unanswered.
-    medium: the rest (a claim only in docs or Slack, a partial answer, a claim left unchecked). A claim the checker corrected
+    medium: the rest (a claim only in Slack, a partial answer, a claim left unchecked). A claim the checker corrected
             counts as confirmed (the answer now carries the corrected text), and logged source disagreements stay in the
             checks section: the answer already follows the higher-authority source."""
     claims = [c for c in final.get("claims") or [] if c.get("shareable") is not False]
@@ -446,13 +490,26 @@ def confidence(final):
     low, mid = [], []
     if oc["refuted"] or oc["unsupported"]:
         low.append(f"{oc['refuted'] + oc['unsupported']} claim{'s' if oc['refuted'] + oc['unsupported'] > 1 else ''} not backed by a source")
+    if any(c.get("outcome") in ("confirmed", "revised") and not sourced(c) for c in claims):
+        low.append("missing source references")
+    if any(c.get("outcome") not in ("confirmed", "revised", "unsupported", "refuted", None, "unchecked") for c in claims):
+        low.append("invalid review verdict")
+    if final.get("review_gaps"):
+        low.extend(final["review_gaps"])
+    if final.get("incomplete_lanes"):
+        mid.append("incomplete research: " + ", ".join(final["incomplete_lanes"]))
+    if not qs or any(q.get("answered") not in ("yes", "partly", "no") for q in qs):
+        mid.append("answer coverage not checked")
     unans = sum(1 for q in qs if q.get("answered") == "no")
     if unans:
         low.append(f"{unans} question{'s' if unans > 1 else ''} unanswered")
     if not final.get("verified"):
         mid.append("source check didn't finish: " + final["verify_failed"] if final.get("verify_failed") else "not checked by the reviewer")
-    if oc[None] and final.get("verified"):
-        mid.append(f"{oc[None]} claim{'s' if oc[None] > 1 else ''} unchecked")
+    unchecked = oc[None] + oc["unchecked"]
+    if unchecked and final.get("verified"):
+        mid.append(f"{unchecked} claim{'s' if unchecked > 1 else ''} unchecked")
+    if not final.get("unconfirmed") and any(secondary_only(c) for c in claims):
+        mid.append("only secondary evidence for some facts")
     if final.get("unconfirmed"):
         n = len(final["unconfirmed"])
         mid.append(f"{n} claim{'s' if n > 1 else ''} only in Slack, Drive or the ledger")
@@ -496,13 +553,10 @@ def missing_routes(q, ans):
     """Live or planned routes the research lanes found that the answer never names (Nov 20: the lanes found two solver
     routes and an API route; the answer said "no direct route")."""
     low, out = (ans or "").lower(), []
-    turn = next((t for t in reversed(q.get("turns") or []) if t.get("kind") != "revise"), {})
-    asked = (turn.get("question") or "").lower()   # words the client already used say nothing about which route
-    for f in lane_files(q["id"]):
-        try:
-            routes = json.loads(f.read_text()).get("routes") or [] if f.exists() else []
-        except (OSError, json.JSONDecodeError):
-            continue
+    turn = (q.get("turns") or [{}])[-1]
+    asked = (turn.get("question") or "").lower()
+    for result in lane_data(q["id"], turn).values():
+        routes = result.get("routes") or []
         for r in routes:
             if str(r.get("status", "")).startswith("not") or r.get("q") in (None, "", "0", 0):
                 continue
@@ -536,14 +590,20 @@ def with_images(tpl, q, turn):
 
 def images_block(q, turn):
     """Images pasted with the client's message (and with a change request): part of the question, opened with Read."""
-    base = q["turns"][turn["revises"]] if turn.get("kind") == "revise" else turn
-    imgs = list(dict.fromkeys((base.get("images") or []) + (turn.get("images") or [])))
-    imgs = [n for n in imgs if (ROOT / "architect" / "images" / n).is_file()]
+    imgs = list(dict.fromkeys(n for t in revision_chain(q, turn) for n in t.get("images") or []))
+    imgs = [n for n in imgs if re.fullmatch(r"[a-f0-9]{16}\.(png|jpg|gif|webp)", n) and (ROOT / "architect" / "images" / n).is_file()]
     if not imgs:
         return ""
     return ("\n\n## Images sent with the question\n\nOpen each with Read before answering; they are part of what was asked "
             "(screenshots of errors, UI, docs or data). Quote what they show when an answer depends on it.\n"
             + "\n".join(f"- `architect/images/{n}`" for n in imgs) + "\n")
+
+
+def earlier_answers(q):
+    """Keep unsent drafts distinct from the text the client has seen, in every lane."""
+    return [f"Q: {client_q(q, t)}\n" + (f"What the owner sent the client: {t['sent']['text']}" if (t.get("sent") or {}).get("text")
+            else f"Unsent draft (never refer back to it): {(t.get('final') or {}).get('shareable_answer', '')}")
+            for t in q["turns"][:-1] if t.get("sent") or not t.get("auto_tighten")]
 
 
 def prompt(i, out):
@@ -560,11 +620,7 @@ def prompt(i, out):
                              .replace("{{ANSWER}}", json.dumps({k: base.get(k) for k in ("shareable_answer", "internal_notes", "claims", "questions", "conflicts", "gaps")}, indent=1, ensure_ascii=False))
                              .replace("{{FEEDBACK}}", turn["question"]) + know)
         return
-    # Only what the owner sent is what the client has seen (G12). Dec 1: a writer "took back" an earlier draft that was
-    # never sent ("please disregard the -12024 I posted earlier").
-    earlier = [f"Q: {t['question']}\n" + (f"What the owner sent the client: {t['sent']['text']}" if (t.get("sent") or {}).get("text")
-               else f"Draft (never sent; the client has not seen it, so never refer back to or correct it): {(t.get('final') or {}).get('shareable_answer', '')}")
-               for t in q["turns"][:-1]]
+    earlier = earlier_answers(q)
     ctx = (f"Client or context: {q['context']}\n" if q.get("context") else "")
     if earlier:
         ctx += "\nEarlier in this thread (this is a follow-up):\n" + "\n\n".join(earlier) + "\n"
@@ -575,16 +631,16 @@ def prompt(i, out):
     if know:
         ctx += "\nThe owner's positions on this topic (internal; never quote them to the client, but never contradict them):" + know + "\n"
     raw = (ROOT / "prompts" / "architect.md").read_text()
-    if turn.get("depth") == "exhaustive":   # the exhaustive writer only reads findings; the docs lane and verify look up live state
-        raw = raw.replace("{{LIVE_READ}}\n", "")
+    exhaustive = turn.get("depth") == "exhaustive"
+    if exhaustive:
+        # Only the lanes can search. The writer has Read for voice, images and rules.
+        raw = re.sub(r"(?s)## How hard to search.*?(?=## Rules)", "Use the supplied research. Mark missing evidence in gaps.\n\n", raw)
     tpl = sa_fill(raw)
     ctx += sent_examples(i)
-    since = datetime.fromisoformat(turn["ts"]).timestamp() if turn.get("ts") else 0
     Path(out).write_text(with_images(tpl, q, turn).replace("{{NOW}}", now()).replace("{{DEPTH}}", turn["depth"])
-                         .replace("{{QUESTION}}", turn["question"]).replace("{{CONTEXT}}", ctx) + lanes_block(i, since))
+                         .replace("{{QUESTION}}", turn["question"]).replace("{{CONTEXT}}", ctx) + (lanes_block(i, turn) if exhaustive else ""))
 
 
-LANE_RE = r"docs\d?|live\d?"
 PREFIX = {"docs": "d", "docs1": "d", "docs2": "e", "live": "s", "live1": "s", "live2": "t"}
 
 
@@ -592,22 +648,17 @@ def lane_file(i, lane):
     return ROOT / "state" / f"sa-lane-{lane}-{i}.json"
 
 
-def lane_files(i):
-    return sorted(f for f in (ROOT / "state").glob(f"sa-lane-*-{i}.json") if re.fullmatch(rf"sa-lane-({LANE_RE})-{re.escape(i)}\.json", f.name))
-
-
 def lanes_for(i):
-    """The research lanes for a question. With three or more numbered questions, docs and Slack are each split in two by
-    question, four lanes at once (Nov 20: one lane per source took 3.5 minutes; the slowest lane sets the time)."""
-    q = load(i)
+    return lane_plan(load(i)["turns"][-1]["question"])
+
+
+def lane_plan(msg):
+    """Split three or more numbered questions across pairs of parallel docs and live lanes."""
     import sa_search
-    msg = next(t for t in reversed(q["turns"]) if t.get("kind") != "revise")["question"]
     # Every question the client numbered must be in a lane (Nov 27: "1;" went unparsed and question 1 was never
     # researched). The splitter and the number reader must agree; when they don't, both lanes take everything.
     nums = sorted(numbers(msg))
-    if set(sa_search.split_questions(msg)) - set(nums):
-        return [("docs", ""), ("live", "")]
-    if len(nums) < 3:
+    if len(nums) < 3 or set(sa_search.split_questions(msg)) != set(nums):
         return [("docs", ""), ("live", "")]
     half = (len(nums) + 1) // 2
     a, b = ",".join(map(str, nums[:half])), ",".join(map(str, nums[half:]))
@@ -632,8 +683,9 @@ def lane_prompt(i, lane, out, digest=None, qs=""):
                  "route question missed a solver listed there)."
                + ("\n- GitHub PRs and issues: " + ", ".join(f"`gh pr list -R {r} --search \"<terms>\" --state all`, `gh issue list -R {r} --search \"<terms>\"`" for r in gh) if gh else ""))
         dig = lane_digest(digest, qs)
+        live = live_read_note()
         extra = ((f"- Your questions: {qs}. Another run searches the docs for the others; cover yours thoroughly and skip theirs.\n" if qs else "")
-                 + (live_read_note() + " Mark a live result `authority: primary`, `status: live`.\n" if live_read_note() else "")
+                 + (live + " Mark a live result `authority: primary`, `status: live`.\n" if live else "")
                  + "- Do not search Slack, Drive or other connected apps: the other run covers them.\n"
                  "- Code already searched every snapshot for your questions' terms, and the passages around each hit are below. "
                  "Work from them first: open a file only when a passage is cut short or you need what surrounds it, then search "
@@ -649,11 +701,13 @@ def lane_prompt(i, lane, out, digest=None, qs=""):
                  f"- After your first round, read `{twin}` if it exists (the docs run's findings so far for your questions). "
                  "Search Slack for the newest status of anything it marks undecided, undated or missing, and for any route it doesn't list.")
     ctx = f"Client or context: {q['context']}\n" if q.get("context") else ""
-    earlier = [f"Q: {t['question']}\nA: {(t.get('final') or {}).get('shareable_answer', '')}" for t in q["turns"][:-1] if not t.get("auto_tighten")]
+    earlier = earlier_answers(q)
     if earlier:   # a follow-up only makes sense with the thread it follows (Nov 20: lanes saw just the one-line follow-up)
         ctx += ("\nThis is a follow-up. The question above is the newest message; research it in light of the thread so far:\n\n"
                 + "\n\n".join(earlier) + "\n")
     tpl = sa_fill((ROOT / "prompts" / "architect-lane.md").read_text())
+    if lane.startswith("docs") and turn.get("images"):
+        tpl += images_block(q, turn) + "\nUse exact error codes and field names locally. Keep private screenshot content out of external searches.\n"
     Path(out).write_text(tpl.replace("{{LANE_SOURCES}}", src).replace("{{LANE_EXTRA}}", extra).replace("{{NOW}}", now())
                          .replace("{{QUESTION}}", lane_question(turn["question"], qs)).replace("{{CONTEXT}}", ctx))
 
@@ -665,7 +719,10 @@ def lane_question(text, qs):
     parts = sa_search.split_questions(text)
     if not want or not parts:
         return text
-    mine = [parts[n] for n in want if n in parts]
+    if not set(want) <= parts.keys():
+        return text
+    preamble = text.partition(next(iter(parts.values())))[0].strip()
+    mine = ([preamble] if preamble else []) + [parts[n] for n in want]
     others = sorted(set(parts) - set(want))
     return "\n\n".join(mine) + (f"\n\n(The client asked {len(parts)} questions; another run covers {', '.join(map(str, others))}.)" if others else "")
 
@@ -677,7 +734,7 @@ def lane_digest(base, qs):
     b = Path(base)
     want = [int(x) for x in str(qs or "").split(",") if x.strip().isdigit()]
     files = [b.with_name(f"{b.stem}-q{n}.md") for n in want] if want else sorted(b.parent.glob(b.stem + "-q*.md"))
-    parts = [f"#### Question {f.stem.rsplit('-q', 1)[-1]}\n{f.read_text()}" for f in files if f.exists() and f.read_text().strip()]
+    parts = [f"#### Question {f.stem.rsplit('-q', 1)[-1]}\n{body}" for f in files if f.exists() and (body := f.read_text()).strip()]
     if parts:
         return "\n\n".join(parts)
     return b.read_text() if b.exists() else ""
@@ -713,16 +770,26 @@ def source_text(ref):
 
 def quoted(quote, text):
     """Every piece of the quote (split at "..." where words were skipped) appears in the text."""
-    parts = [norm(x)[:120] for x in re.split(r"\.\.\.|…", quote) if len(norm(x)) >= 12]
-    return bool(parts) and all(x in text for x in parts)
+    parts = [norm(x) for x in re.split(r"\.\.\.|…", quote) if norm(x)]
+    if not parts or max(map(len, parts)) < 12:
+        return False
+    start = 0
+    for part in parts:
+        at = text.find(part, start)
+        if at < 0:
+            return False
+        start = at + len(part)
+    return True
 
 
 def code_confirmed(claims):
-    """Claims whose every source is a local file that contains its quote word for word: verify skips them."""
+    """Match local quotes in order. The reviewer still checks what they mean."""
     out = []
     for c in claims or []:
-        srcs = c.get("sources") or []
-        if srcs and all(s.get("quote") and (t := source_text(s.get("ref"))) and quoted(s["quote"], norm(t)) for s in srcs):
+        if not isinstance(c, dict) or not sourced(c) or not isinstance(c.get("id"), str):
+            continue
+        srcs = c["sources"]
+        if all(isinstance(s.get("quote"), str) and s["quote"] and (t := source_text(s["ref"])) and quoted(s["quote"], norm(t)) for s in srcs):
             out.append(c.get("id"))
     return [x for x in out if x]
 
@@ -730,50 +797,65 @@ def code_confirmed(claims):
 def lane_save(i, lane, log):
     """Keep a lane's findings for the other lane and the writer."""
     ans = last_json(Path(log).read_text() if log and Path(log).exists() else "")
-    ans = ans or {"findings": [], "not_found": [f"the {lane} run returned nothing"]}
+    if not ans or not isinstance(ans.get("findings"), list) or not isinstance(ans.get("searched", []), list):
+        ans = {"findings": [], "incomplete": True, "not_found": [f"the {lane} run returned nothing"]}
     for n, f in enumerate(ans.get("findings") or [], 1):   # the writer cites findings by id; code fills in the sources
         if isinstance(f, dict):
             f["id"] = f"{PREFIX.get(lane, 'x')}{n}"
-    lane_file(i, lane).write_text(json.dumps(ans, indent=1, ensure_ascii=False))
+    write_json(lane_file(i, lane), ans)
 
 
-def findings_by_id(i):
-    out = {}
-    for f in lane_files(i):
+def lane_data(i, turn):
+    """Use the same files for writing, verifying and applying one turn. Never borrow older research."""
+    if turn and (turn.get("depth") != "exhaustive" or turn.get("kind") == "revise"):
+        return {}
+    start = turn.get("pending") or turn.get("ts")
+    since = datetime.fromisoformat(start).timestamp() if start else 0
+    data = {}
+    for lane, _ in lane_plan(turn.get("question", "")):
+        path = lane_file(i, lane)
         try:
-            for x in json.loads(f.read_text()).get("findings") or []:
-                if isinstance(x, dict) and x.get("id"):
-                    out[x["id"]] = x
-        except (OSError, json.JSONDecodeError):
+            if path.stat().st_mtime >= since:
+                data[lane] = json.loads(path.read_text())
+                continue
+        except (OSError, ValueError):
             pass
-    return out
+        data[lane] = {"incomplete": True, "not_found": ["No current research result"]}
+    return data
 
 
-def expand(i, ans):
+def expand(i, ans, turn=None):
     """Claims the writer cited by finding id get those findings' sources and quotes, copied in code (Nov 20: the writer
     spent most of its 2.5 minutes copying quotes)."""
     if not ans:
         return ans
-    by = findings_by_id(i)
+    data = lane_data(i, turn or {})
+    if not data:
+        return ans
+    by = {x["id"]: x for result in data.values() for x in result.get("findings") or []
+          if isinstance(x, dict) and isinstance(x.get("id"), str)}
+    ans["incomplete_lanes"] = [lane for lane, result in data.items() if result.get("incomplete")]
     for c in ans.get("claims") or []:
+        if not isinstance(c, dict):
+            continue
         ids = c.get("findings") or []
-        if ids and not c.get("sources"):
-            c["sources"] = [by[x]["source"] for x in ids if x in by and isinstance(by[x].get("source"), dict)]
-    if not ans.get("searched"):
-        ans["searched"] = [s for f in lane_files(i) for s in (json.loads(f.read_text()).get("searched") or [])]
+        if ids:
+            if not isinstance(ids, list) or not all(isinstance(x, str) for x in ids):
+                c["missing_findings"] = ["invalid finding ID"]
+                continue
+            sources = [by.get(x, {}).get("source") for x in ids]
+            c["sources"] = [src for src in sources if isinstance(src, dict)]
+            if len(c["sources"]) != len(ids):
+                c["missing_findings"] = [x for x, src in zip(ids, sources) if not isinstance(src, dict)]
+    ans["searched"] = [s for result in data.values() for s in result.get("searched") or []]
     return ans
 
 
-def lanes_block(i, since):
-    """Both lanes' findings, for the writer: what was found, not the raw search results."""
-    out = []
-    for f in lane_files(i):
-        if f.stat().st_mtime >= since:
-            lane = re.match(rf"sa-lane-({LANE_RE})-", f.name).group(1)
-            out.append(f"### {lane} run\n```json\n{f.read_text()}\n```")
-    if not out:
-        return ""
-    return ("\n\n## Research already done\nTwo runs searched the sources in parallel: docs (snapshots, repos, GitHub) and live "
+def lanes_block(i, turn):
+    """Give the writer compact findings and preserve every quote and source."""
+    out = [f"### {lane} run\n```json\n{json.dumps(result, ensure_ascii=False, separators=(',', ':'))}\n```"
+           for lane, result in lane_data(i, turn).items()]
+    return ("\n\n## Research already done\nResearch ran in parallel: docs (snapshots, repos, GitHub) and live "
             "(Slack, Drive, the issue tracker). Write the answer from their findings. You have no search tools: if a client question "
             "can't be answered from the findings, say what is missing in `gaps`. Code, ADRs, specs and published docs are the source of "
             "truth: when a primary finding and a secondary one (Slack, Drive, ledgers) disagree about how something works today, answer with the primary one and put the "
@@ -807,7 +889,7 @@ def sent_examples(i, n=3):
 
 def verify_prompt(i, log, out):
     q = load(i)
-    ans = expand(i, last_json(Path(log).read_text() if Path(log).exists() else ""))
+    ans = expand(i, last_json(Path(log).read_text() if Path(log).exists() else ""), q["turns"][-1])
     if not ans:
         Path(out).write_text("")
         return
@@ -824,10 +906,14 @@ def verify_prompt(i, log, out):
                           "limits it. A real quote can back a wrong conclusion.\n\n## Do this", 1)
     import prose_lint  # noqa: E402  (declauding's linter)
     tics = prose_lint.summary(ans.get("shareable_answer") or "", 6)
+    fixes = problems(q, {**turn, "answer": ans}, ans)
+    if fixes:
+        tpl = tpl.replace("## Do this", "## Address during review\n" + "\n".join(fixes) +
+                          "\nRecord new searches in `searched`.\n\n## Do this", 1)
     if tics:   # fixed here, in the verify run, instead of in an extra pass afterwards (Nov 20: that pass added 4 minutes)
         tpl = tpl.replace("## Do this", f"## Also fix\nRewrite these AI-prose tics in the shareable answer as plain statements (S19): {tics}.\n\n## Do this", 1)
     Path(out).write_text(with_images(tpl, q, q["turns"][-1]).replace("{{NOW}}", now()).replace("{{QUESTION}}", client_q(q, q["turns"][-1]))
-                         .replace("{{ANSWER}}", json.dumps(ans, indent=1, ensure_ascii=False)))
+                         .replace("{{ANSWER}}", json.dumps(ans, separators=(",", ":"), ensure_ascii=False)))
 
 
 def run_of(log):
@@ -835,10 +921,76 @@ def run_of(log):
     return m.group(1) if m else None
 
 
+def review_claims(final, ver):
+    """Only this review can confer a verdict. Never inherit the writer's outcome or silently pick a duplicate."""
+    claims = final["claims"]
+    claims.extend(dict(c) for c in ver.get("added_claims") or [] if isinstance(c, dict))
+    ids = collections.Counter(c.get("id") for c in claims if isinstance(c.get("id"), str))
+    by = collections.defaultdict(list)
+    for v in ver.get("verdicts") or []:
+        if isinstance(v, dict) and isinstance(v.get("id"), str):
+            by[v["id"]].append(v)
+    for c in claims:
+        cid = c.get("id")
+        c["outcome"], c["review"] = "unchecked", "Missing or ambiguous review verdict"
+        if not isinstance(cid, str) or not cid.strip() or ids[cid] != 1 or len(by[cid]) != 1:
+            continue
+        v = by[cid][0]
+        outcome = v.get("outcome")
+        if outcome not in ("confirmed", "revised", "refuted", "unsupported"):
+            continue
+        if outcome == "revised":
+            if not isinstance(v.get("revised_text"), str) or not v["revised_text"].strip():
+                continue
+            c["original_text"], c["text"] = c.get("text"), v["revised_text"]
+        if v.get("sources") or outcome == "revised":
+            replacement = v.get("sources") or []
+            if not isinstance(replacement, list) or not all(isinstance(x, dict) for x in replacement):
+                continue
+            c["sources"] = replacement
+            c.pop("missing_findings", None)
+        if outcome in ("confirmed", "revised") and (not sourced(c) or not str(c.get("text") or "").strip() or
+                any(s["ref"] != "feedback" and not str(s.get("quote") or "").strip() for s in c["sources"])):
+            c["review"] = "Missing claim, source, quote or finding"
+            continue
+        c["outcome"], c["review"] = outcome, v.get("reason")
+    unchecked = [c.get("id") or "?" for c in claims if c["outcome"] == "unchecked"]
+    if unchecked:
+        final["unverified_claims"] = unchecked
+    final["verified"] = bool(claims) and not unchecked
+    if set(by) - set(ids):
+        final["verified"] = False
+        final.setdefault("review_gaps", []).append("review refers to unknown evidence")
+
+
+def check_spans(final, question=""):
+    """A rewrite must cover the original questions and map its own facts to reviewed claims."""
+    ids = {c["id"] for c in final["claims"] if c.get("shareable") is not False and isinstance(c.get("id"), str)}
+    answer = final.get("shareable_answer") or ""
+    expected = numbers(question)
+    if expected and expected != numbers(answer):
+        final.setdefault("review_gaps", []).append("numbered answers do not match the original request")
+    valid = []
+    for span in final.get("spans") or []:
+        if not isinstance(span, dict) or not isinstance(span.get("text"), str):
+            continue
+        text = span["text"].strip()
+        refs = span.get("claims")
+        if text and text in answer and isinstance(refs, list) and refs and all(isinstance(x, str) and x in ids for x in refs):
+            valid.append(span)
+    if not valid or len(valid) != len(final.get("spans") or []):
+        final.setdefault("review_gaps", []).append("missing or invalid source links in the final text")
+    final["spans"] = valid
+    if any(s.get("gap") for s in segments(final)):
+        final.setdefault("review_gaps", []).append("some statements lack matching evidence")
+    if final.get("review_gaps"):
+        final["verified"] = False
+
+
 def apply(i, alog, vlog):
     q = load(i)
     turn = q["turns"][-1]
-    ans = expand(i, last_json(Path(alog).read_text() if alog and Path(alog).exists() else ""))
+    ans = expand(i, last_json(Path(alog).read_text() if alog and Path(alog).exists() else ""), turn)
     ver = last_json(Path(vlog).read_text() if vlog and Path(vlog).exists() else "")
     turn.pop("pending", None)
     if not ans:
@@ -852,37 +1004,26 @@ def apply(i, alog, vlog):
              "gaps": ans.get("gaps") or [], "client_questions": ans.get("client_questions") or [],
              "searched": ans.get("searched") or [], "claims": ans.get("claims") or [], "questions": ans.get("questions") or [], "verified": False,
              "changes": ans.get("changes") or [], "lesson": ans.get("lesson"), "spans": ans.get("spans") or []}
+    final["incomplete_lanes"] = ans.get("incomplete_lanes") or []
+    # Keep the original answer for edit attribution. A writer cannot verify its own claims.
+    final["claims"] = [{k: v for k, v in c.items() if k not in ("outcome", "review", "quote_found")}
+                       for c in final["claims"] if isinstance(c, dict)]
     if ver:
         turn["verify"] = ver
         turn["verified_by"] = {"run": run_of(vlog), "job": "architect-verify"}
-        by = {v.get("id"): v for v in ver.get("verdicts") or []}
-        coded = set(code_confirmed(final["claims"]))
-        for c in final["claims"]:
-            if c.get("id") in coded:
-                c["quote_found"] = True        # the quote is real; support is the skeptic's verdict below
-            if c.get("id") in coded and c.get("id") not in by:
-                c["outcome"], c["review"] = "unchecked", "quote found in the cited file, but the reviewer gave no verdict on whether it supports the claim"
-            v = by.get(c.get("id"))
-            if v:
-                c["outcome"], c["review"] = v.get("outcome"), v.get("reason")
-                if v.get("outcome") == "revised" and v.get("revised_text"):
-                    c["original_text"], c["text"] = c["text"], v["revised_text"]
-        if ver.get("shareable_answer") and ver["shareable_answer"] != final["shareable_answer"]:
+        review_claims(final, ver)
+        if isinstance(ver.get("searched"), list):
+            final["searched"] = final["searched"] + ver["searched"]
+        if ver.get("spans") or (ver.get("shareable_answer") and ver["shareable_answer"] != final["shareable_answer"]):
             final["spans"] = ver.get("spans") or []   # the reviewer rewrote it: the writer's spans no longer line up
         final["shareable_answer"] = ver.get("shareable_answer") or final["shareable_answer"]
         final["confidence"] = ver.get("confidence") or final["confidence"]
         final["conflicts"] += ver.get("new_conflicts") or []
         final["leaks"] = ver.get("leaks") or []
         final["missing_questions"] = ver.get("missing_questions") or []
-        if ver.get("questions"):
-            final["questions"] = ver["questions"]   # the reviewer's view of coverage, against the answer as it now reads
+        final["questions"] = ver.get("questions") or []  # only the reviewer assesses the final text
         final["voice_fixes"] = ver.get("voice_fixes") or []
-        # verified only when every claim got a verdict (Dec 11 review: any JSON counted, and one answer marked verified
-        # had a claim with no outcome)
-        unchecked = [c.get("id") for c in final["claims"] if not c.get("outcome") or c.get("outcome") == "unchecked"]
-        final["verified"] = not unchecked
-        if unchecked:
-            final["unverified_claims"] = unchecked
+        check_spans(final, client_q(q, turn))
         final["edit_log"] = edit_log(ans.get("shareable_answer", ""), final["shareable_answer"], ver, final["claims"])
     if not ver:   # say why nothing was checked, so it reads as a failed check and not as an unsourced answer
         err = Path(f"{vlog}.err").read_text().strip()[-160:] if vlog and Path(f"{vlog}.err").exists() else ""
@@ -900,7 +1041,7 @@ def apply(i, alog, vlog):
     import prose_lint  # noqa: E402  (declauding's linter)
     # Lint after verify too: its voice edits can add tics (Dec 2: it wrote "Or skip the code:").
     tics = prose_lint.summary(final.get("shareable_answer") or "", 6)
-    fixes = problems(q, turn, final)
+    fixes = problems(q, {**turn, "answer": final}, final)
     long = too_long(q, turn, final.get("shareable_answer") or "")
     if long:
         fixes = fixes + [long]

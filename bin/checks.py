@@ -370,16 +370,22 @@ def superseded(step):
     return ""
 
 
+def source_ref(source):
+    """A section anchor in a spec or published doc is not a Slack channel."""
+    ref = str(source.get("ref") or "")
+    return re.sub(r"(?<=\S)#.*$", "", ref)
+
+
 def architect_claims(claims):
-    """K10: shareable claims whose every source is public docs or Slack, with no ADR, spec or code. A source the
+    """K10: shareable claims with only secondary evidence. A source the
     review itself discounted (Nov 17: a spec's schema example "adds nothing as evidence") doesn't count as primary."""
     out = []
     for c in claims or []:
-        if not c.get("shareable"):
+        if c.get("shareable") is False:
             continue
         review = str(c.get("review") or "")
-        refs = [f"{x.get('label', '')} {x.get('ref', '')}" for x in c.get("sources") or []
-                if not (DISCOUNTED.search(review) and any(k and k in review for k in (x.get("label"), str(x.get("ref", "")).split("#")[0].split("/")[-1])))]
+        refs = [f"{x.get('label', '')} {source_ref(x)}" for x in c.get("sources") or []
+                if isinstance(x, dict) and not (DISCOUNTED.search(review) and any(k and k in review for k in (x.get("label"), str(x.get("ref", "")).split("#")[0].split("/")[-1])))]
         if (c.get("sources") and not refs) or (refs and not any(PRIMARY.search(r) for r in refs) and all(WEAK.search(r) for r in refs)):
             out.append({"code": "K10", "level": "warn", "claim": c.get("id"),
                         "msg": f"{c.get('id')}: sourced only from Slack, Drive or the ledger; confirm against the docs, an ADR, a spec or code before sharing"})

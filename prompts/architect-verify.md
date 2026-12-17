@@ -17,7 +17,7 @@ Check claims in batches: send every independent lookup in the same turn; they ru
    - Does the quote say what the claim says, or only something near it?
    - Is there a newer or higher-authority source that says otherwise? Authority order is in `state/snapshots/sa/MANIFEST.md`. Grep for the key terms in the higher sources.
 {{SA_CONFLICTS}}   - Is a number, field name or error code exactly right?
-2. Give each claim one outcome:
+2. Give each claim exactly one verdict by ID. For any fact you add, create a unique ID in `added_claims`, verify it too and cite it in the final spans. Supply replacement sources for corrected facts or missing citations. Return empty arrays when nothing was added or searched. Use these outcomes:
    - `confirmed`: the source supports it, and nothing higher contradicts it.
    - `revised`: partly right. Give the corrected text.
    - `refuted`: wrong. Give the evidence.
@@ -39,7 +39,9 @@ End with one fenced block of valid JSON:
 {"missing_questions": ["client questions the answer had skipped (now answered in your rewrite)"],
  "voice_fixes": ["what you changed to match the voice, a few words each"],
  "edits": [{"check": "claim | completeness | brevity | voice | leak | authority", "ref": "the claim id, question or leak it fixes", "before": "the draft's exact words you changed, or empty for an addition", "after": "your exact words in the rewrite, or empty for a cut"}],
- "verdicts": [{"id": "C1", "outcome": "confirmed | revised | refuted | unsupported", "reason": "one line with the evidence path", "revised_text": "only for revised"}],
+ "added_claims": [{"id": "R1", "text": "new fact", "shareable": true, "sources": [{"ref": "path and line or URL", "quote": "supporting words", "date": "YYYY-MM-DD"}]}],
+ "verdicts": [{"id": "C1", "outcome": "confirmed | revised | refuted | unsupported", "reason": "one line with the evidence path", "revised_text": "only for revised", "sources": [{"ref": "only for replacement evidence", "quote": "supporting words", "date": "YYYY-MM-DD"}]}],
+ "searched": ["additional sources and terms actually checked"],
  "new_conflicts": [{"topic": "...", "sides": ["..."], "decider": "..."}],
  "leaks": ["anything internal in the shareable answer"],
  "shareable_answer": "the final client-ready answer (rewritten if needed)",
