@@ -245,6 +245,7 @@ elif grep -qs "spend limit\|usage limit\|credit balance" "$LOG"; then   # Nov 20
 fi
 if [[ -f "$LOG.stalled" ]]; then
   rm -f "$LOG.stalled"
+  [[ -n "${JB_NO_RETRY:-}" ]] && exit 1
   if [[ -z "${JB_RETRY:-}" ]]; then
     echo "$NAME: stalled, retrying once" >&2
     rm -rf "$LOCK"; trap - EXIT
@@ -254,6 +255,7 @@ if [[ -f "$LOG.stalled" ]]; then
 fi
 if [[ -f "$LOG.noconn" ]]; then
   rm -f "$LOG.noconn"
+  [[ -n "${JB_NO_RETRY:-}" ]] && exit 1
   if [[ -z "${JB_RETRY:-}" ]]; then
     echo "$NAME: connectors missing in session, retrying in 3 min" >&2
     rm -rf "$LOCK"; trap - EXIT; sleep 180

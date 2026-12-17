@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Cheap preflight before a sync run (Dec 11 review: syncs that found nothing were 25% of a week's spend).
 
-prepare <area> <due ids...>   writes the preflight prompt's thread list: for each due item, the Slack threads it links
+prepare <area> <due ids...>   writes the preflight prompt's thread list: for eligible items, the Slack threads linked
                               (evidence links and send targets) and the time it was last synced
 decide <area> <log> <due...>  prints the item ids that need the full sync, one per line, and stamps the rest:
   - an item with any new message in its threads (the preflight's `changed ids:` line) needs the sync;
@@ -74,17 +74,31 @@ def waits_on_others(item):
                and (s.get("owner") or "").lower() not in ("agent", "lead") for s in item.get("steps") or [])
 
 
-def prepare(area, due):
+def broad_due(it, now):
+    last = parse(it.get("full_synced_at"))  # quiet stamps advance only synced_at
+    hours = BROAD_HOURS if waits_on_others(it) else FULL_HOURS
+    return not last or now - last >= timedelta(hours=hours)
+
+
+def thread_line(iid, it):
+    ts = threads(it)
+    if not ts:
+        return ""
+    since = it.get("synced_at") or it.get("updated") or it.get("created") or ""
+    rs = "".join(f"; reply {sid} -> {c} {t}" for sid, c, t in reply_steps(it))
+    return f"- {iid} (since {since}): " + "; ".join(f"{c} {t}" for c, t in ts) + rs
+
+
+def prepare(area, due, now=None):
+    now = now or datetime.now(identity.TZ)
     lines = []
     for iid in due:
         it = load(iid)
-        if not it:
+        # Full sync will read these threads anyway. Keep the shadow reply study intact.
+        if not it or (broad_due(it, now) and not reply_steps(it)):
             continue
-        since = it.get("synced_at") or it.get("updated") or it.get("created") or ""
-        ts = threads(it)
-        if ts:
-            rs = "".join(f"; reply {sid} -> {c} {t}" for sid, c, t in reply_steps(it))
-            lines.append(f"- {iid} (since {since}): " + "; ".join(f"{c} {t}" for c, t in ts) + rs)
+        if line := thread_line(iid, it):
+            lines.append(line)
     return "\n".join(lines)
 
 
@@ -96,7 +110,7 @@ def parse(ts):
         return None
 
 
-def decide(area, log_text, due, now=None):
+def decide(area, log_text, due, now=None, prepared=None):
     now = now or datetime.now(identity.TZ)
     m = re.findall(r"changed ids:\s*([^\n]*)", log_text or "")
     if not m:
@@ -112,10 +126,8 @@ def decide(area, log_text, due, now=None):
         it = load(iid)
         if not it:
             continue
-        last_full = parse(it.get("full_synced_at"))       # never synced_at: quiet stamps advance that one
-        age = now - last_full if last_full else None
-        broad_due = age is None or age >= timedelta(hours=FULL_HOURS) or (waits_on_others(it) and age >= timedelta(hours=BROAD_HOURS))
-        if iid in changed or broad_due or not threads(it):
+        line = thread_line(iid, it)
+        if iid in changed or broad_due(it, now) or not line or (prepared is not None and line not in prepared):
             need.append(iid)
         else:
             quiet.append(iid)
@@ -176,4 +188,5 @@ if __name__ == "__main__":
         print(json.dumps(report()))
     elif cmd == "decide":
         log = Path(rest[0]).read_text() if rest and Path(rest[0]).exists() else ""
-        print("\n".join(decide(area, log, rest[1:])))
+        prepared = set(sys.stdin.read().splitlines()) if "--prepared" in rest else None
+        print("\n".join(decide(area, log, [x for x in rest[1:] if x != "--prepared"], prepared=prepared)))

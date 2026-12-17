@@ -49,7 +49,7 @@ if [[ "$MODE" == "sync" ]]; then
       print -r -- "$LIST" >> "$PCK"
       "$ROOT/bin/_claude.sh" "sync-check-$AREA" "$PCK" --allowedTools "mcp__claude_ai_Slack__slack_read_thread" "ToolSearch" && PRC=0 || PRC=1
       PLOG=/dev/null; (( PRC == 0 )) && PLOG=$(cat "$ROOT/state/sync-check-$AREA.current" 2>/dev/null || echo /dev/null)
-      DUE=(${(f)"$(/opt/homebrew/bin/python3 -I "$ROOT/bin/sync_check.py" decide "$AREA" "$PLOG" "${DUE[@]}")"})
+      DUE=(${(f)"$(/opt/homebrew/bin/python3 -I "$ROOT/bin/sync_check.py" decide "$AREA" "$PLOG" --prepared "${DUE[@]}" <<< "$LIST")"})
       (( ${#DUE} )) || { echo "sync: preflight found nothing new"; exit 0; }
     fi
   fi

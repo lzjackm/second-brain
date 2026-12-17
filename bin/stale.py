@@ -73,12 +73,14 @@ def stale_info(item, now=None):
     start = since(item, step)
     if item.get("due"):
         try:
-            stale_at = datetime.fromisoformat(item["due"]).replace(hour=9, tzinfo=ET)
+            d = datetime.fromisoformat(item["due"])
+            # a date alone goes stale at 9 AM that day; a due time the owner set goes stale at that time (Dec 17)
+            stale_at = d.astimezone(ET) if "T" in item["due"] and d.tzinfo else d.replace(hour=9, tzinfo=ET) if "T" not in item["due"] else d.replace(tzinfo=ET)
         except ValueError:
             return None
         if start and start.date() >= stale_at.date():
             stale_at = start + timedelta(days=1)  # handed over on or after the target: give it a day
-        reason = "due " + datetime.fromisoformat(item["due"]).strftime("%b %-d")
+        reason = "due " + stale_at.strftime("%b %-d")
     elif start:
         stale_at = start + timedelta(days=STALE_DAYS)
         reason = f"no movement in {STALE_DAYS} days"

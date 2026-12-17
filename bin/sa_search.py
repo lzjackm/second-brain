@@ -14,6 +14,7 @@ import re
 import subprocess
 import sys
 from collections import Counter
+from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -50,16 +51,24 @@ def terms(text):
     return out[:MAX_TERMS * 2], special
 
 
+@lru_cache(maxsize=64)
 def rg(term):
-    r = subprocess.run([RG, "-n", "-i", "-F", "--no-heading", "-M", "300", "--max-count", "20", term, str(SNAP)],
+    r = subprocess.run([RG, "-n", "-i", "-F", "--no-heading", "-M", "300", "--max-count", "20", "--", term, str(SNAP)],
                        capture_output=True, text=True, timeout=30)
+    if r.returncode not in (0, 1):
+        raise RuntimeError("snapshot search failed")
     return [ln for ln in r.stdout.splitlines() if ln]
+
+
+@lru_cache(maxsize=8)
+def file_lines(path):
+    return Path(path).read_text(errors="ignore").splitlines()
 
 
 def passages(path, line_nos):
     """The text around the hit lines of one file, windows merged, at most PER_FILE passages."""
     try:
-        lines = Path(path).read_text(errors="ignore").splitlines()
+        lines = file_lines(path)
     except OSError:
         return []
     spans = []
@@ -82,7 +91,10 @@ def split_questions(text):
     out = {}
     for k, m in enumerate(marks):
         end = marks[k + 1].start() if k + 1 < len(marks) else len(text)
-        out[int(m.group(1))] = text[m.start():end].strip()
+        number = int(m.group(1))
+        if number in out:
+            return {}  # repeated labels would overwrite a question
+        out[number] = text[m.start():end].strip()
     return out if len(out) >= 2 else {}
 
 
@@ -91,11 +103,15 @@ def digest_with_passages(question, cap=Q_CAP):
     parts, kept, plain, seen = [], 0, 0, set()
     ts, special = terms(question)
     for n, t in enumerate(ts):
-        if kept >= MAX_TERMS:
-            break
-        hits = rg(t)
         word = n >= special
-        if not hits or len(hits) >= (PLAIN_MAX if word else TOO_COMMON) or (word and plain >= 4):
+        if kept >= MAX_TERMS or (word and plain >= 4):
+            break
+        try:
+            hits = rg(t)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired):
+            parts.append("Snapshot search incomplete. Search the sources directly before drawing conclusions.")
+            break
+        if not hits or len(hits) >= (PLAIN_MAX if word else TOO_COMMON):
             continue
         kept += 1
         plain += word
@@ -118,29 +134,6 @@ def digest_with_passages(question, cap=Q_CAP):
     return body[:cap] + ("\n\n(cut at the size cap)" if len(body) > cap else "")
 
 
-def digest(question):
-    parts, kept, plain = [], 0, 0
-    ts, special = terms(question)
-    for n, t in enumerate(ts):
-        if kept >= MAX_TERMS:
-            break
-        hits = rg(t)
-        word = n >= special   # a plain word only helps when it is rare in the sources
-        if not hits or len(hits) >= (PLAIN_MAX if word else TOO_COMMON) or (word and plain >= 4):
-            continue
-        kept += 1
-        plain += word
-        by = {}
-        for ln in hits:
-            f, n, txt = (ln.split(":", 2) + ["", ""])[:3]
-            by.setdefault(f, []).append(f"  {n}: {txt.strip()[:220]}")
-        files = sorted(by, key=lambda f: -len(by[f]))[:MAX_FILES]
-        parts.append(f"### `{t}` ({len(hits)} lines in {len(by)} files)\n" + "\n".join(
-            f"- {Path(f).relative_to(SNAP)}\n" + "\n".join(by[f][:MAX_LINES]) for f in files))
-    body = "\n\n".join(parts)
-    return body[:CAP] + ("\n\n(cut at the size cap)" if len(body) > CAP else "")
-
-
 if __name__ == "__main__":
     q = json.loads((ROOT / "architect" / f"{sys.argv[1]}.json").read_text())
     turn = next(t for t in reversed(q["turns"]) if t.get("kind") != "revise")   # the client's message, not a rewrite request
@@ -149,8 +142,9 @@ if __name__ == "__main__":
         old.unlink()
     split = split_questions(turn["question"])
     if split:
+        context = turn["question"].partition(next(iter(split.values())))[0].strip()
         for n, text in split.items():
-            out.with_name(f"{out.stem}-q{n}.md").write_text(digest_with_passages(text))
+            out.with_name(f"{out.stem}-q{n}.md").write_text(digest_with_passages(f"{text}\n{context}"))
         out.write_text("")
     else:
         out.write_text(digest_with_passages(turn["question"], cap=CAP))
